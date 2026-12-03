@@ -47,9 +47,6 @@ import {
   type RegistroTandaCorrelativo,
 } from '@/lib/render/zpl-correlativo'
 import SelectorImpresora from './SelectorImpresora'
-import BloqueoCorrelativo from './BloqueoCorrelativo'
-
-const SS_KEY_DESBLOQUEADO = 'etiquetas-uni:correlativo:desbloqueado-v1'
 
 const FUENTE_BASE = "'Liberation Sans Narrow', 'Arial Narrow', Arial, sans-serif"
 
@@ -355,41 +352,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
   const { zebraInfo, intentarConectar, setNombreImpresora } = useZebraCtx()
   const { agente: agenteCtx } = zebraInfo
 
-  // ── Control de acceso con clave (por sesión de pestaña) ──
-  const [desbloqueado, setDesbloqueado] = useState<boolean>(false)
-  const [authRevisado, setAuthRevisado] = useState<boolean>(false)
-
-  useEffect(() => {
-    try {
-      if (typeof window !== 'undefined' && sessionStorage.getItem(SS_KEY_DESBLOQUEADO) === '1') {
-        setDesbloqueado(true)
-      }
-    } catch {
-      // ignorar si sessionStorage no está disponible
-    } finally {
-      setAuthRevisado(true)
-    }
-  }, [])
-
-  const marcarDesbloqueado = () => {
-    setDesbloqueado(true)
-    try {
-      sessionStorage.setItem(SS_KEY_DESBLOQUEADO, '1')
-    } catch {
-      // ignorar
-    }
-  }
-
-  const bloquearAcceso = () => {
-    setDesbloqueado(false)
-    try {
-      sessionStorage.removeItem(SS_KEY_DESBLOQUEADO)
-    } catch {
-      // ignorar
-    }
-  }
-
-  // ── Memoria persistente (global en Upstash Redis + caché local) ──
+  // ── Memoria persistente (global + caché local) ──
   const [memoria, setMemoria] = useState<EstadoMemoriaCorrelativo>(ESTADO_MEMORIA_INICIAL)
   const [hidratado, setHidratado] = useState(false)
   const [globalActivo, setGlobalActivo] = useState<boolean | null>(null)
@@ -1005,18 +968,6 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
     )
   }
 
-  if (!authRevisado) {
-    return (
-      <main className="flex flex-1 items-center justify-center bg-background p-6">
-        <p className="text-sm text-on-surface-variant">Cargando…</p>
-      </main>
-    )
-  }
-
-  if (!desbloqueado) {
-    return <BloqueoCorrelativo onDesbloqueado={marcarDesbloqueado} />
-  }
-
   return (
     <main className="flex-1 overflow-y-auto overflow-x-hidden bg-background p-5 min-w-0">
       {/* ── BARRA SUPERIOR ÚNICA: RANGO, MEMORIA E IMPRESIÓN ── */}
@@ -1171,13 +1122,6 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
               title="Impresora, ZPL y respaldo"
             >
               ⚙ Impresora
-            </button>
-            <button
-              onClick={bloquearAcceso}
-              className="rounded-lg border border-outline-variant bg-surface px-2.5 py-2 text-xs font-semibold text-on-surface-variant hover:bg-red-50 hover:text-red-700 hover:border-red-200 transition-colors"
-              title="Volver a pedir clave al salir"
-            >
-              🔒 Bloquear
             </button>
           </div>
         </div>
