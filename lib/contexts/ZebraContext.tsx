@@ -74,6 +74,8 @@ export function ZebraProvider({ children }: { children: React.ReactNode }) {
   const ultimoSondeoRef = useRef<number>(0)
   const sondeoEnCursoRef = useRef(false)
   const cloudActivoRef = useRef(false)
+  /** true cuando ya se consultó Zebra Cloud; antes de eso NO se sondea localhost. */
+  const cloudVerificadoRef = useRef(false)
 
   /**
    * Ejecuta inspeccionarAgente() y actualiza el contexto.
@@ -132,7 +134,11 @@ export function ZebraProvider({ children }: { children: React.ReactNode }) {
 
   /** Sondeo con throttle — para eventos automáticos de focus/visibility. */
   const sondearSiProcede = useCallback(() => {
-    if (cloudActivoRef.current) return
+    // Nunca tocar localhost mientras se verifica Zebra Cloud o si Cloud está activo.
+    if (!cloudVerificadoRef.current || cloudActivoRef.current) return
+    // En HTTPS (Vercel) no se sondea localhost automáticamente: Chrome mostraría
+    // el aviso "Acceder a otras aplicaciones y servicios de este dispositivo".
+    if (typeof location !== 'undefined' && location.protocol === 'https:') return
     const ahora = Date.now()
     if (ahora - ultimoSondeoRef.current < THROTTLE_MS) return
     if (sondeoEnCursoRef.current) return
@@ -157,6 +163,7 @@ export function ZebraProvider({ children }: { children: React.ReactNode }) {
     void (async () => {
       const cloud = await consultarZebraCloud()
       if (cancelado) return
+      cloudVerificadoRef.current = true
       if (cloud.configurado) {
         cloudActivoRef.current = true
         setZebraInfo({
@@ -164,6 +171,12 @@ export function ZebraProvider({ children }: { children: React.ReactNode }) {
           nombreImpresora: `Zebra Cloud ZT411 (${cloud.sn ?? 'SN'})`,
           agente: null,
         })
+        return
+      }
+      // Sin Zebra Cloud: en HTTPS solo se busca Browser Print al pulsar "Conectar"
+      // (evita el aviso de acceso a la red local de Chrome al abrir la página).
+      if (typeof location !== 'undefined' && location.protocol === 'https:') {
+        setZebraInfo({ estado: 'desconectada', nombreImpresora: null, agente: null })
         return
       }
       void sondear()
