@@ -2,6 +2,12 @@ import type { CargoCorrelativo } from '@/lib/correlativo/rangos'
 import { formatearNumeroCorrelativo } from '@/lib/render/zpl-correlativo'
 import { formatearUsuarioCorto } from '@/lib/supabase/config'
 
+export const RESPONSABLE_ENTREGA_OFICIAL = {
+  nombre: 'GUILLEN ROMANI CESAR AUGUSTO',
+  dni: '09631167',
+  cargo: 'Responsable · Oficina de Control Patrimonial — UNI',
+}
+
 function esc(texto: string): string {
   return texto
     .replace(/&/g, '&amp;')
@@ -374,8 +380,9 @@ export function abrirCargoImprimible(cargo: CargoCorrelativo): void {
       <div class="firma-box">
         <div class="firma-linea">Entregado por</div>
         <div class="firma-sub">
-          Oficina de Control Patrimonial — UNI<br />
-          Usuario: ${esc(entregadoPor)}
+          <strong>${esc(RESPONSABLE_ENTREGA_OFICIAL.nombre)}</strong><br />
+          DNI: ${esc(RESPONSABLE_ENTREGA_OFICIAL.dni)}<br />
+          ${esc(RESPONSABLE_ENTREGA_OFICIAL.cargo)}
         </div>
       </div>
       <div class="firma-box">
@@ -389,7 +396,7 @@ export function abrirCargoImprimible(cargo: CargoCorrelativo): void {
     </div>
 
     <div class="pie">
-      <span>Sistema Correlativo Inventario 2026 — UNI</span>
+      <span>Sistema Correlativo Inventario 2026 — UNI · Registrado por: ${esc(entregadoPor)}</span>
       <span>${esc(cargo.numeroCargo)} · Generado el ${esc(fechaStr)}</span>
     </div>
   </div>

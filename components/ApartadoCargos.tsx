@@ -139,6 +139,15 @@ export default function ApartadoCargos({
     [desdeCargo, hastaCargo, historial, cargos]
   )
 
+  // Si otro usuario/pestaña registra un cargo que ocupa nuestro "Desde" actual,
+  // continuar automáticamente desde el siguiente número libre sin que tengan que escribirlo.
+  useEffect(() => {
+    if (!rangoInicialAplicado) return
+    if (validacion.conflictos.length > 0 && desdeCargo < resumen.siguienteDisponibleDesde) {
+      setDesdeCargo(resumen.siguienteDisponibleDesde)
+    }
+  }, [rangoInicialAplicado, validacion.conflictos.length, desdeCargo, resumen.siguienteDisponibleDesde])
+
   const personaSeleccionada = useMemo(
     () => personas.find((p) => p.id === personaIdSel) ?? null,
     [personas, personaIdSel]
@@ -215,12 +224,14 @@ export default function ApartadoCargos({
         return
       }
 
+      const listaActualizada = r.cargos ?? cargos
       if (r.cargos) setCargos(r.cargos)
+      const nuevoResumen = calcularResumenConteo(historial, listaActualizada)
       setObservaciones('')
-      setDesdeCargo(hastaCargo + 1)
+      setDesdeCargo(nuevoResumen.siguienteDisponibleDesde)
       setMensajeForm({
         tipo: 'ok',
-        texto: `Cargo ${r.cargo.numeroCargo} registrado (${r.cargo.desdeFormateado} → ${r.cargo.hastaFormateado}) para ${r.cargo.personaNombre}.`,
+        texto: `Cargo ${r.cargo.numeroCargo} registrado (${r.cargo.desdeFormateado} → ${r.cargo.hastaFormateado}) para ${r.cargo.personaNombre}. Siguiente libre: ${fmt(nuevoResumen.siguienteDisponibleDesde)}.`,
       })
       abrirCargoImprimible(r.cargo)
     } finally {
@@ -527,12 +538,23 @@ export default function ApartadoCargos({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="text-on-surface-variant">
-                Rango:{' '}
-                <strong className="font-mono text-primary">
-                  {fmt(desdeCargo)} → {fmt(hastaCargo)}
-                </strong>
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-on-surface-variant">
+                  Rango:{' '}
+                  <strong className="font-mono text-primary">
+                    {fmt(desdeCargo)} → {fmt(hastaCargo)}
+                  </strong>
+                </span>
+                {desdeCargo !== resumen.siguienteDisponibleDesde && (
+                  <button
+                    type="button"
+                    onClick={() => setDesdeCargo(resumen.siguienteDisponibleDesde)}
+                    className="rounded-md bg-emerald-700/15 px-2 py-0.5 text-[11px] font-bold text-emerald-900 hover:bg-emerald-700/25"
+                  >
+                    Continuar en {fmt(resumen.siguienteDisponibleDesde)}
+                  </button>
+                )}
+              </div>
               <div className="flex gap-1">
                 {[100, 200, 500, 1000].map((n) => (
                   <button

@@ -51,6 +51,15 @@ import ApartadoCargos from './ApartadoCargos'
 import ApartadoControl from './ApartadoControl'
 import { crearClienteSupabaseBrowser } from '@/lib/supabase/client'
 import { formatearUsuarioCorto } from '@/lib/supabase/config'
+import { listarCargosCloud } from '@/lib/impresion/cargos-cloud'
+import {
+  contarEnRangos,
+  intersectarRangos,
+  rangosImpresosDesdeHistorial,
+  rangosVigentesCargo,
+  type CargoCorrelativo,
+  type RangoNumerico,
+} from '@/lib/correlativo/rangos'
 
 const FUENTE_BASE = "'Liberation Sans Narrow', 'Arial Narrow', Arial, sans-serif"
 
@@ -363,6 +372,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   const [globalActivo, setGlobalActivo] = useState<boolean | null>(null)
   const [sincronizando, setSincronizando] = useState(false)
   const [errorGlobal, setErrorGlobal] = useState<string | null>(null)
+  const [cargosActivos, setCargosActivos] = useState<CargoCorrelativo[]>([])
 
   // ── Lote actual (por defecto continúa en 1001..1200 → 001001..001200) ──
   const [desde, setDesde] = useState<number>(1001)
@@ -483,6 +493,17 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     void sincronizarDesdeNube()
   }, [sincronizarDesdeNube])
 
+  const cargarCargosResumen = useCallback(async () => {
+    const r = await listarCargosCloud()
+    if (r.ok) {
+      setCargosActivos(r.cargos.filter((c) => c.estado === 'activo'))
+    }
+  }, [])
+
+  useEffect(() => {
+    void cargarCargosResumen()
+  }, [cargarCargosResumen, vistaActiva])
+
   // ── Suscripción en tiempo real (Supabase Realtime) ──
   useEffect(() => {
     const supabase = crearClienteSupabaseBrowser()
@@ -504,12 +525,26 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
           void sincronizarDesdeNube()
         }
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'correlativo_cargos' },
+        () => {
+          void cargarCargosResumen()
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'correlativo_incidencias' },
+        () => {
+          void cargarCargosResumen()
+        }
+      )
       .subscribe()
 
     return () => {
       void supabase.removeChannel(canal)
     }
-  }, [sincronizarDesdeNube])
+  }, [sincronizarDesdeNube, cargarCargosResumen])
 
   useEffect(() => {
     if (!agenteCtx?.hay) {
@@ -526,6 +561,36 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
 
   const perfil = PERFILES_ZPL[perfilId]
   const hasta = Math.max(desde, desde + Math.max(1, cantidad) - 1)
+
+  // Detecta si el rango elegido en Imprimir rápido ya fue impreso y/o entregado en cargo
+  const alertaReimpresion = useMemo(() => {
+    const rangoActual: RangoNumerico[] = [{ desde, hasta }]
+    const rangosImpresos = rangosImpresosDesdeHistorial(memoria.historial)
+    const yaImpresos = intersectarRangos(rangoActual, rangosImpresos)
+    const cantidadYaImpresa = contarEnRangos(yaImpresos)
+
+    const cargosSolapados: Array<{
+      cargo: CargoCorrelativo
+      rangos: RangoNumerico[]
+      cantidad: number
+    }> = []
+    for (const c of cargosActivos) {
+      const solape = intersectarRangos(rangoActual, rangosVigentesCargo(c))
+      if (solape.length > 0) {
+        cargosSolapados.push({
+          cargo: c,
+          rangos: solape,
+          cantidad: contarEnRangos(solape),
+        })
+      }
+    }
+
+    return {
+      yaImpresos,
+      cantidadYaImpresa,
+      cargosSolapados,
+    }
+  }, [desde, hasta, memoria.historial, cargosActivos])
 
   const codigosLote = useMemo(
     () => generarListaCorrelativos(desde, hasta, digitos, prefijo),
@@ -772,6 +837,34 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     esPrueba = false,
     rangoOverride?: { desde: number; hasta: number }
   ) => {
+    // Si es impresión normal y el rango ya fue impreso antes, exigir confirmación explícita
+    if (!esPrueba && !rangoOverride && alertaReimpresion.cantidadYaImpresa > 0) {
+      const fmtNum = (n: number) => formatearNumeroCorrelativo(n, digitos, prefijo)
+      const rangosImpTxt = alertaReimpresion.yaImpresos
+        .map((r) => `${fmtNum(r.desde)} → ${fmtNum(r.hasta)}`)
+        .join(', ')
+
+      let avisoCargos = ''
+      if (alertaReimpresion.cargosSolapados.length > 0) {
+        const lineas = alertaReimpresion.cargosSolapados.map((s) => {
+          const rTxt = s.rangos.map((r) => `${fmtNum(r.desde)} → ${fmtNum(r.hasta)}`).join(', ')
+          return `  • ${rTxt}: entregado a ${s.cargo.personaNombre} (${s.cargo.numeroCargo})`
+        })
+        avisoCargos = `\n\nAdemás, estas etiquetas YA FUERON ENTREGADAS en cargo:\n${lineas.join('\n')}`
+      } else {
+        avisoCargos = '\n\n(Aún no figuran entregadas en ningún cargo).'
+      }
+
+      const ok = window.confirm(
+        `⚠️ ADVERTENCIA: REIMPRESIÓN DE ETIQUETAS YA IMPRESAS\n\n` +
+          `Hay ${alertaReimpresion.cantidadYaImpresa} etiqueta(s) en este rango que YA se imprimieron antes:\n` +
+          `  • Rango ya impreso: ${rangosImpTxt}` +
+          avisoCargos +
+          `\n\n¿Seguro que deseas VOLVER A IMPRIMIR este rango (por ejemplo, por pérdida o daño)?`
+      )
+      if (!ok) return
+    }
+
     setEstadoImp('imprimiendo')
     setMensajeImp('')
     try {
@@ -1508,6 +1601,50 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                 <strong className="font-mono text-primary">{ultimoFormateado}</strong>
               </div>
             </div>
+
+            {alertaReimpresion.cantidadYaImpresa > 0 && (
+              <div className="rounded-xl border border-amber-400 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-2">
+                <p className="font-extrabold">
+                  ⚠️ Rango ya impreso ({alertaReimpresion.cantidadYaImpresa} etiq.)
+                </p>
+                <p>
+                  Ya impreso:{' '}
+                  <strong className="font-mono">
+                    {alertaReimpresion.yaImpresos
+                      .map(
+                        (r) =>
+                          `${formatearNumeroCorrelativo(r.desde, digitos, prefijo)}–${formatearNumeroCorrelativo(r.hasta, digitos, prefijo)}`
+                      )
+                      .join(', ')}
+                  </strong>
+                </p>
+                {alertaReimpresion.cargosSolapados.length > 0 && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 p-2 text-red-900 space-y-1">
+                    <p className="font-bold">Entregado en cargo a:</p>
+                    {alertaReimpresion.cargosSolapados.map((s) => (
+                      <p key={s.cargo.id}>
+                        • <strong>{s.cargo.personaNombre}</strong> ({s.cargo.numeroCargo}):{' '}
+                        <span className="font-mono">
+                          {s.rangos
+                            .map(
+                              (r) =>
+                                `${formatearNumeroCorrelativo(r.desde, digitos, prefijo)}–${formatearNumeroCorrelativo(r.hasta, digitos, prefijo)}`
+                            )
+                            .join(', ')}
+                        </span>
+                      </p>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDesde(siguienteSugerido)}
+                  className="w-full rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800"
+                >
+                  Ir al siguiente sin imprimir ({siguienteSugeridoFormateado})
+                </button>
+              </div>
+            )}
 
             {!usarCloudDirecto && !agenteCtx?.hay ? (
               <button
