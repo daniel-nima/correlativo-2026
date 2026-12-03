@@ -361,6 +361,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   const [hidratado, setHidratado] = useState(false)
   const [globalActivo, setGlobalActivo] = useState<boolean | null>(null)
   const [sincronizando, setSincronizando] = useState(false)
+  const [errorGlobal, setErrorGlobal] = useState<string | null>(null)
 
   // ── Lote actual (por defecto continúa en 1001..1200 → 001001..001200) ──
   const [desde, setDesde] = useState<number>(1001)
@@ -434,6 +435,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     try {
       const r = await obtenerEstadoGlobal()
       setGlobalActivo(r.globalActivo)
+      setErrorGlobal(r.error ?? null)
       if (r.globalActivo && r.estado) {
         setMemoria(r.estado)
         guardarMemoriaCorrelativo(r.estado)
@@ -1336,8 +1338,15 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                     </span>
                   )}
                   {globalActivo === false && (
-                    <span className="rounded-full bg-amber-200/70 px-2.5 py-0.5 text-[11px] font-bold text-amber-950">
-                      💾 Solo esta PC (falta conectar Supabase)
+                    <span
+                      className="rounded-full bg-amber-200/70 px-2.5 py-0.5 text-[11px] font-bold text-amber-950"
+                      title={errorGlobal ?? undefined}
+                    >
+                      {errorGlobal
+                        ? errorGlobal.toLowerCase().includes('permission denied')
+                          ? '⚠ Supabase sin permisos en tablas (ejecutar GRANT)'
+                          : '⚠ Error al leer Supabase (pasa el mouse para ver)'
+                        : '💾 Solo esta PC (falta conectar Supabase)'}
                     </span>
                   )}
                 </div>

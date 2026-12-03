@@ -118,3 +118,11 @@ begin
     alter publication supabase_realtime add table public.correlativo_incidencias;
   end if;
 end $$;
+
+-- 6. Permisos de la Data API para usuarios autenticados (proyectos nuevos de Supabase)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on
+  public.correlativo_personas,
+  public.correlativo_cargos,
+  public.correlativo_incidencias
+to authenticated;

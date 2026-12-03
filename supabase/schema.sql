@@ -129,3 +129,10 @@ begin
     alter publication supabase_realtime add table public.correlativo_historial;
   end if;
 end $$;
+
+-- 6. Permisos de la Data API para usuarios autenticados (proyectos nuevos de Supabase)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on
+  public.correlativo_estado,
+  public.correlativo_historial
+to authenticated;
