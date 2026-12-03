@@ -47,12 +47,16 @@ import {
   type RegistroTandaCorrelativo,
 } from '@/lib/render/zpl-correlativo'
 import SelectorImpresora from './SelectorImpresora'
+import ApartadoCargos from './ApartadoCargos'
+import { crearClienteSupabaseBrowser } from '@/lib/supabase/client'
+import { formatearUsuarioCorto } from '@/lib/supabase/config'
 
 const FUENTE_BASE = "'Liberation Sans Narrow', 'Arial Narrow', Arial, sans-serif"
 
 type Props = {
   perfilId: PerfilZpl['id']
   onCambiarPerfil: (id: PerfilZpl['id']) => void
+  usuarioEmail?: string | null
 }
 
 /**
@@ -348,7 +352,7 @@ function EtiquetaCorrelativoSvg({
   )
 }
 
-export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props) {
+export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuarioEmail }: Props) {
   const { zebraInfo, intentarConectar, setNombreImpresora } = useZebraCtx()
   const { agente: agenteCtx } = zebraInfo
 
@@ -376,7 +380,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
   const [cajas, setCajas] = useState<CajasCorrelativo>(CAJAS_CORRELATIVO_BASE)
   const [estilo, setEstilo] = useState<EstiloCorrelativo>(ESTILO_CORRELATIVO_BASE)
   const [bloqueActivo, setBloqueActivo] = useState<BloqueCorrelativo>('correlativo')
-  const [vistaActiva, setVistaActiva] = useState<'rapido' | 'disenar' | 'rollo' | 'bitacora'>('rapido')
+  const [vistaActiva, setVistaActiva] = useState<'rapido' | 'cargos' | 'disenar' | 'rollo' | 'bitacora'>('rapido')
 
   // ── Impresión ──
   const [elegidaUid, setElegidaUid] = useState<string>('')
@@ -463,6 +467,34 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
     setEstilo(leerEstiloCorrelativo())
     setHidratado(true)
     void sincronizarDesdeNube()
+  }, [sincronizarDesdeNube])
+
+  // ── Suscripción en tiempo real (Supabase Realtime) ──
+  useEffect(() => {
+    const supabase = crearClienteSupabaseBrowser()
+    if (!supabase) return
+
+    const canal = supabase
+      .channel('correlativo-2026-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'correlativo_estado' },
+        () => {
+          void sincronizarDesdeNube()
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'correlativo_historial' },
+        () => {
+          void sincronizarDesdeNube()
+        }
+      )
+      .subscribe()
+
+    return () => {
+      void supabase.removeChannel(canal)
+    }
   }, [sincronizarDesdeNube])
 
   useEffect(() => {
@@ -662,6 +694,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
         tituloLateral,
         anioLateral,
         impresora: nombreImpresora,
+        usuarioEmail: usuarioEmail ?? undefined,
       }
       const nuevoUltimo = avanzarContador
         ? Math.max(memoria.ultimoImpreso, rangoHasta)
@@ -681,7 +714,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
         setDesde(nuevoUltimo + 1)
         setContadorManualInput(String(nuevoUltimo))
       }
-      // Sincronizar con el contador global (Upstash Redis) si está configurado
+      // Sincronizar con el contador global (Supabase) si está configurado
       void registrarTandaGlobal({
         registro,
         avanzarContador,
@@ -701,7 +734,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
         }
       })
     },
-    [memoria, digitos, prefijo, tituloLateral, anioLateral]
+    [memoria, digitos, prefijo, tituloLateral, anioLateral, usuarioEmail]
   )
 
   const conectarImpresora = async () => {
@@ -714,7 +747,11 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
     }
   }
 
-  const enviarImpresion = async (codigosAImprimir: string[], esPrueba = false) => {
+  const enviarImpresion = async (
+    codigosAImprimir: string[],
+    esPrueba = false,
+    rangoOverride?: { desde: number; hasta: number }
+  ) => {
     setEstadoImp('imprimiendo')
     setMensajeImp('')
     try {
@@ -762,15 +799,29 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
           `Prueba enviada (${codigosAImprimir.join(', ')}) a ${destinoNombre}. El contador no cambió.`
         )
       } else {
-        registrarTandaEnMemoria(desde, hasta, destinoNombre, actualizarContadorAlImprimir)
+        const rDesde = rangoOverride ? rangoOverride.desde : desde
+        const rHasta = rangoOverride ? rangoOverride.hasta : hasta
+        registrarTandaEnMemoria(
+          rDesde,
+          rHasta,
+          destinoNombre,
+          rangoOverride ? true : actualizarContadorAlImprimir
+        )
+        const dFmt = formatearNumeroCorrelativo(rDesde, digitos, prefijo)
+        const hFmt = formatearNumeroCorrelativo(rHasta, digitos, prefijo)
         setMensajeImp(
-          `Lote ${primeroFormateado} – ${ultimoFormateado} (${codigosAImprimir.length} etiq.) enviado a ${destinoNombre}.`
+          `Lote ${dFmt} – ${hFmt} (${codigosAImprimir.length} etiq.) enviado a ${destinoNombre}.`
         )
       }
     } catch (e) {
       setEstadoImp('error')
       setMensajeImp((e as Error).message)
     }
+  }
+
+  const imprimirRangoFaltante = async (rDesde: number, rHasta: number) => {
+    const codigos = generarListaCorrelativos(rDesde, rHasta, digitos, prefijo)
+    await enviarImpresion(codigos, false, { desde: rDesde, hasta: rHasta })
   }
 
   const descargarArchivoZpl = () => {
@@ -1214,6 +1265,16 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
             🖨 Imprimir rápido
           </button>
           <button
+            onClick={() => setVistaActiva('cargos')}
+            className={`rounded-lg px-4 py-2 transition-colors ${
+              vistaActiva === 'cargos'
+                ? 'bg-primary text-on-primary shadow-xs'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            📦 Cargos y Conteo
+          </button>
+          <button
             onClick={() => setVistaActiva('disenar')}
             className={`rounded-lg px-4 py-2 transition-colors ${
               vistaActiva === 'disenar'
@@ -1271,12 +1332,12 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
                   </p>
                   {globalActivo === true && (
                     <span className="rounded-full bg-emerald-700/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900">
-                      ☁ Contador global sincronizado
+                      ☁ Contador global sincronizado (Supabase)
                     </span>
                   )}
                   {globalActivo === false && (
                     <span className="rounded-full bg-amber-200/70 px-2.5 py-0.5 text-[11px] font-bold text-amber-950">
-                      💾 Solo esta PC (falta Upstash en Vercel)
+                      💾 Solo esta PC (falta conectar Supabase)
                     </span>
                   )}
                 </div>
@@ -1933,6 +1994,19 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
       )}
 
       {/* ═══════════════════════════════════════════════════════════════════════
+          VISTA: CARGOS Y CONTEO DE ETIQUETAS
+      ═══════════════════════════════════════════════════════════════════════ */}
+      {vistaActiva === 'cargos' && (
+        <ApartadoCargos
+          historial={memoria.historial}
+          digitos={digitos}
+          prefijo={prefijo}
+          imprimiendoExterno={estadoImp === 'imprimiendo'}
+          onImprimirRangoFaltante={imprimirRangoFaltante}
+        />
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════
           VISTA 3: BITÁCORA DE TANDAS IMPRESAS
       ═══════════════════════════════════════════════════════════════════════ */}
       {vistaActiva === 'bitacora' && (
@@ -1950,6 +2024,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
                     <th className="py-2 pr-3">Fecha</th>
                     <th className="py-2 px-3">Rango</th>
                     <th className="py-2 px-3">Cantidad</th>
+                    <th className="py-2 px-3">Usuario</th>
                     <th className="py-2 px-3">Impresora</th>
                     <th className="py-2 pl-3 text-right">Reimprimir</th>
                   </tr>
@@ -1966,6 +2041,12 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil }: Props
                           {item.DesdeFormateado} → {item.HastaFormateado}
                         </td>
                         <td className="py-2.5 px-3 font-mono">{item.cantidad}</td>
+                        <td
+                          className="py-2.5 px-3 text-xs text-on-surface-variant"
+                          title={item.usuarioEmail || undefined}
+                        >
+                          {formatearUsuarioCorto(item.usuarioEmail)}
+                        </td>
                         <td className="py-2.5 px-3 text-xs text-on-surface-variant">{item.impresora}</td>
                         <td className="py-2.5 pl-3 text-right">
                           <button

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { crearClienteSupabaseServidor } from '@/lib/supabase/server'
 
 /**
  * Proxy seguro hacia Zebra Data Services — SendFileToPrinter API.
@@ -35,6 +36,20 @@ export async function GET() {
 
 /** Envía un lote ZPL crudo a la Zebra ZT411 vía Zebra SendFileToPrinter API. */
 export async function POST(req: Request) {
+  const supabase = await crearClienteSupabaseServidor()
+  if (supabase) {
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser()
+    if (authError || !user) {
+      return NextResponse.json(
+        { ok: false, error: 'Sesión requerida. Inicia sesión para enviar trabajos a la impresora.' },
+        { status: 401 }
+      )
+    }
+  }
+
   const { apiKey, tenant, sn: defaultSn, base } = leerConfigCloud()
   if (!apiKey || !tenant) {
     return NextResponse.json(

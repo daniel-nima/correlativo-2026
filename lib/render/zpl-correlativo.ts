@@ -311,6 +311,7 @@ export type RegistroTandaCorrelativo = {
   tituloLateral: string
   anioLateral: string
   impresora: string
+  usuarioEmail?: string
   nota?: string
 }
 
