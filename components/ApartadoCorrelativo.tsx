@@ -63,6 +63,9 @@ import {
 
 const FUENTE_BASE = "'Liberation Sans Narrow', 'Arial Narrow', Arial, sans-serif"
 
+/** Interruptor para activar la pestaña "Control y Cruce" (poner NEXT_PUBLIC_MOSTRAR_CONTROL=true cuando se libere). */
+const MOSTRAR_CONTROL_Y_CRUCE = process.env.NEXT_PUBLIC_MOSTRAR_CONTROL === 'true'
+
 type Props = {
   perfilId: PerfilZpl['id']
   onCambiarPerfil: (id: PerfilZpl['id']) => void
@@ -1387,16 +1390,18 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
           >
             📦 Cargos y Conteo
           </button>
-          <button
-            onClick={() => setVistaActiva('control')}
-            className={`rounded-lg px-4 py-2 transition-colors ${
-              vistaActiva === 'control'
-                ? 'bg-primary text-on-primary shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            🔍 Control y Cruce
-          </button>
+          {MOSTRAR_CONTROL_Y_CRUCE && (
+            <button
+              onClick={() => setVistaActiva('control')}
+              className={`rounded-lg px-4 py-2 transition-colors ${
+                vistaActiva === 'control'
+                  ? 'bg-primary text-on-primary shadow-xs'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              🔍 Control y Cruce
+            </button>
+          )}
           <button
             onClick={() => setVistaActiva('disenar')}
             className={`rounded-lg px-4 py-2 transition-colors ${
@@ -2225,7 +2230,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
       {/* ═══════════════════════════════════════════════════════════════════════
           VISTA: CONTROL Y CRUCE CON BASE DE DATOS EXTERNA
       ═══════════════════════════════════════════════════════════════════════ */}
-      {vistaActiva === 'control' && (
+      {MOSTRAR_CONTROL_Y_CRUCE && vistaActiva === 'control' && (
         <ApartadoControl
           historial={memoria.historial}
           digitos={digitos}
