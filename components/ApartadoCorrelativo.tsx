@@ -48,6 +48,7 @@ import {
 } from '@/lib/render/zpl-correlativo'
 import SelectorImpresora from './SelectorImpresora'
 import ApartadoCargos from './ApartadoCargos'
+import ApartadoControl from './ApartadoControl'
 import { crearClienteSupabaseBrowser } from '@/lib/supabase/client'
 import { formatearUsuarioCorto } from '@/lib/supabase/config'
 
@@ -381,7 +382,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   const [cajas, setCajas] = useState<CajasCorrelativo>(CAJAS_CORRELATIVO_BASE)
   const [estilo, setEstilo] = useState<EstiloCorrelativo>(ESTILO_CORRELATIVO_BASE)
   const [bloqueActivo, setBloqueActivo] = useState<BloqueCorrelativo>('correlativo')
-  const [vistaActiva, setVistaActiva] = useState<'rapido' | 'cargos' | 'disenar' | 'rollo' | 'bitacora'>('rapido')
+  const [vistaActiva, setVistaActiva] = useState<'rapido' | 'cargos' | 'control' | 'disenar' | 'rollo' | 'bitacora'>('rapido')
   /** El diseño oficial aprobado queda bloqueado; solo se edita tras confirmación explícita. */
   const [disenoDesbloqueado, setDisenoDesbloqueado] = useState(false)
 
@@ -1294,6 +1295,16 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
             📦 Cargos y Conteo
           </button>
           <button
+            onClick={() => setVistaActiva('control')}
+            className={`rounded-lg px-4 py-2 transition-colors ${
+              vistaActiva === 'control'
+                ? 'bg-primary text-on-primary shadow-xs'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            🔍 Control y Cruce
+          </button>
+          <button
             onClick={() => setVistaActiva('disenar')}
             className={`rounded-lg px-4 py-2 transition-colors ${
               vistaActiva === 'disenar'
@@ -2071,6 +2082,17 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
           prefijo={prefijo}
           imprimiendoExterno={estadoImp === 'imprimiendo'}
           onImprimirRangoFaltante={imprimirRangoFaltante}
+        />
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════
+          VISTA: CONTROL Y CRUCE CON BASE DE DATOS EXTERNA
+      ═══════════════════════════════════════════════════════════════════════ */}
+      {vistaActiva === 'control' && (
+        <ApartadoControl
+          historial={memoria.historial}
+          digitos={digitos}
+          prefijo={prefijo}
         />
       )}
 
