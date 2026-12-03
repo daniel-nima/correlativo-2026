@@ -382,6 +382,17 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   const [estilo, setEstilo] = useState<EstiloCorrelativo>(ESTILO_CORRELATIVO_BASE)
   const [bloqueActivo, setBloqueActivo] = useState<BloqueCorrelativo>('correlativo')
   const [vistaActiva, setVistaActiva] = useState<'rapido' | 'cargos' | 'disenar' | 'rollo' | 'bitacora'>('rapido')
+  /** El diseño oficial aprobado queda bloqueado; solo se edita tras confirmación explícita. */
+  const [disenoDesbloqueado, setDisenoDesbloqueado] = useState(false)
+
+  const desbloquearDiseno = () => {
+    const ok = window.confirm(
+      '⚠️ El diseño de la etiqueta Correlativo 2026 ya fue APROBADO por jefatura.\n\n' +
+        'Si lo modificas, las próximas etiquetas que se impriman en esta PC saldrán con el nuevo diseño.\n\n' +
+        '¿Seguro que deseas desbloquear el editor para hacer cambios?'
+    )
+    if (ok) setDisenoDesbloqueado(true)
+  }
 
   // ── Impresión ──
   const [elegidaUid, setElegidaUid] = useState<string>('')
@@ -607,7 +618,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
 
   // Mover el bloque activo con las flechas del teclado cuando no se está escribiendo en un input
   useEffect(() => {
-    if (vistaActiva !== 'disenar') return
+    if (vistaActiva !== 'disenar' || !disenoDesbloqueado) return
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
@@ -621,11 +632,12 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [vistaActiva, bloqueActivo, moverBloque])
+  }, [vistaActiva, bloqueActivo, moverBloque, disenoDesbloqueado])
 
   const alBajarBloque = (bloque: BloqueCorrelativo, e: React.PointerEvent) => {
     e.stopPropagation()
     setBloqueActivo(bloque)
+    if (!disenoDesbloqueado) return
     const datos = cajas[bloque]
     dragRef.current = {
       activo: true,
@@ -666,6 +678,10 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   }
 
   const restaurarDiseno2025 = () => {
+    const ok = window.confirm(
+      '¿Restaurar el DISEÑO OFICIAL APROBADO?\n\nSe descartarán los cambios hechos en esta PC.'
+    )
+    if (!ok) return
     setCajas(CAJAS_CORRELATIVO_BASE)
     setEstilo(ESTILO_CORRELATIVO_BASE)
     setCabeceraTexto('UNIVERSIDAD NACIONAL DE INGENIERIA')
@@ -673,6 +689,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     setAnioLateral('2026')
     guardarPosicionesCorrelativo({})
     guardarEstiloCorrelativo(ESTILO_CORRELATIVO_BASE)
+    setDisenoDesbloqueado(false)
   }
 
   const registrarTandaEnMemoria = useCallback(
@@ -1517,6 +1534,34 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
           VISTA 1: ESTUDIO VISUAL (LIENZO GRANDE ARRASTRABLE + INSPECTOR ÚNICO)
       ═══════════════════════════════════════════════════════════════════════ */}
       {vistaActiva === 'disenar' && (
+        <div className="space-y-4">
+        {disenoDesbloqueado ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3">
+            <p className="text-sm text-amber-950">
+              <strong>🔓 Editor desbloqueado.</strong> Los cambios se guardan en esta PC y afectan las próximas impresiones.
+            </p>
+            <button
+              type="button"
+              onClick={() => setDisenoDesbloqueado(false)}
+              className="rounded-xl bg-amber-900 px-4 py-2 text-xs font-bold text-white hover:bg-amber-950"
+            >
+              🔒 Bloquear de nuevo
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 px-5 py-3">
+            <p className="text-sm text-emerald-950">
+              <strong>🔒 Diseño oficial aprobado.</strong> Está bloqueado para evitar cambios accidentales. Puedes revisar cada elemento, pero no modificarlo.
+            </p>
+            <button
+              type="button"
+              onClick={desbloquearDiseno}
+              className="rounded-xl border border-emerald-400 bg-white px-4 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+            >
+              🔓 Desbloquear para editar…
+            </button>
+          </div>
+        )}
         <div
           className="grid gap-5 items-start"
           style={{ gridTemplateColumns: 'minmax(0, 1fr) 360px' }}
@@ -1558,13 +1603,19 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                   anioLateral={anioLateral}
                   escala={ESCALA_LIENZO}
                   bloqueActivo={bloqueActivo}
-                  onPointerDownBloque={alBajarBloque}
+                  onPointerDownBloque={disenoDesbloqueado ? alBajarBloque : undefined}
                 />
               </div>
             </div>
 
             <p className="mt-3 text-xs text-on-surface-variant text-center">
+              {disenoDesbloqueado ? (
+                <>
               <strong>Haz clic y arrastra</strong> cualquier elemento directamente sobre la etiqueta para moverlo, o usa las flechas del teclado (<kbd className="rounded border px-1">↑</kbd> <kbd className="rounded border px-1">↓</kbd> <kbd className="rounded border px-1">←</kbd> <kbd className="rounded border px-1">→</kbd>).
+                </>
+              ) : (
+                <>Vista de solo lectura del diseño aprobado. Elige un elemento arriba para ver sus valores.</>
+              )}
             </p>
           </div>
 
@@ -1582,10 +1633,16 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
               <button
                 onClick={restaurarDiseno2025}
                 className="rounded-lg border border-outline-variant bg-surface px-2.5 py-1 text-xs font-semibold text-on-surface-variant hover:text-on-surface"
+                title="Volver al diseño oficial aprobado"
               >
-                ↺ Restaurar
+                ↺ Restaurar aprobado
               </button>
             </div>
+
+            <fieldset
+              disabled={!disenoDesbloqueado}
+              className={`space-y-5 min-w-0 ${disenoDesbloqueado ? '' : 'opacity-60 cursor-not-allowed'}`}
+            >
 
             {/* ── CONTROLES SEGÚN EL BLOQUE SELECCIONADO ── */}
 
@@ -1932,7 +1989,9 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                 </div>
               </div>
             </div>
+            </fieldset>
           </div>
+        </div>
         </div>
       )}
 

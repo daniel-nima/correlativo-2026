@@ -32,13 +32,19 @@ export type CajasCorrelativo = {
  * Geometría base calibrada contra el sticker físico de la ZT411 (420 × 207 dots,
  * cara adhesiva en y = 22..229, cabezal derecho hasta x = 392, límite ^LL207).
  */
+/**
+ * DISEÑO OFICIAL APROBADO (Oficina de Control Patrimonial — UNI, dic. 2026).
+ * Valores tomados del estudio visual aprobado por jefatura. Se usa como base
+ * en todas las PCs y el editor lo mantiene BLOQUEADO hasta que el usuario
+ * confirme explícitamente que desea modificarlo.
+ */
 export const CAJAS_CORRELATIVO_BASE: CajasCorrelativo = {
-  cabecera:      { x: 24,  y: 40,  ancho: 366, altoFuente: 20 },
-  sello:         { x: 24,  y: 68 },
-  correlativo:   { x: 124, y: 74,  ancho: 206, altoFuente: 54 },
-  barcode:       { x: 124, y: 138, ancho: 206, alto: 36, moduloDots: 2 },
-  lateralAnio:   { x: 334, y: 68,  ancho: 118, altoFuente: 32 },
-  lateralTitulo: { x: 368, y: 68,  ancho: 118, altoFuente: 18 },
+  cabecera:      { x: 30,  y: 45,  ancho: 366, altoFuente: 23 },
+  sello:         { x: 23,  y: 71 },
+  correlativo:   { x: 112, y: 79,  ancho: 206, altoFuente: 60 },
+  barcode:       { x: 115, y: 141, ancho: 206, alto: 36, moduloDots: 2 },
+  lateralAnio:   { x: 324, y: 68,  ancho: 118, altoFuente: 42 },
+  lateralTitulo: { x: 368, y: 68,  ancho: 118, altoFuente: 22 },
 }
 
 export const BLOQUES_CORRELATIVO = [
@@ -223,18 +229,23 @@ export const PRESETS_TIPOGRAFIA: Record<
 
 export const ESTILO_CORRELATIVO_BASE: EstiloCorrelativo = {
   preset: 'moderna-2025',
-  fuentePersonalizada: 'zebra-nativa',
+  fuentePersonalizada: 'coolvetica',
   aplicarFuenteATodo: true,
-  fuentePorBloque: {},
+  fuentePorBloque: {
+    cabecera: 'coolvetica',
+    correlativo: 'coolvetica',
+    lateralAnio: 'coolvetica',
+    lateralTitulo: 'coolvetica',
+  },
   espaciadoPorBloque: {
     cabecera: 0,
-    correlativo: 0,
+    correlativo: 4,
     lateralAnio: 0,
     lateralTitulo: 0,
   },
-  proporcionAnchoNumero: 0.92,
-  grosorNumero: 'negrita',
-  grosorCabecera: 'negrita',
+  proporcionAnchoNumero: 0.88,
+  grosorNumero: 'extra',
+  grosorCabecera: 'normal',
   grosorAnio: 'negrita',
   orientacionLateral: 'horario',
   tamanoEscudo: 'grande',
@@ -325,8 +336,9 @@ export type EstadoMemoriaCorrelativo = {
 }
 
 const LS_KEY_MEMORIA = 'etiquetas-uni:correlativo:memoria-v1'
-const LS_KEY_POSICIONES = 'etiquetas-uni:correlativo:posiciones-v3'
-const LS_KEY_ESTILO = 'etiquetas-uni:correlativo:estilo-v3'
+// v4: diseño oficial aprobado — se descartan ajustes locales antiguos (v3)
+const LS_KEY_POSICIONES = 'etiquetas-uni:correlativo:posiciones-v4-aprobado'
+const LS_KEY_ESTILO = 'etiquetas-uni:correlativo:estilo-v4-aprobado'
 
 /** Lote base ya impreso físicamente (000001 al 001000) registrado de forma permanente. */
 export const CORRELATIVO_BASE_IMPRESO = 1000
