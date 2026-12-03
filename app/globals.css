@@ -1,0 +1,104 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── Fuente de la etiqueta física (Liberation Sans Narrow) ─────────────── */
+/* Se carga localmente para no depender de servicios externos en impresión.   */
+@font-face {
+  font-family: 'Liberation Sans Narrow';
+  src: url('/fonts/LiberationSansNarrow-Regular.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ─── Tipografías personalizadas para Correlativo 2026 ─────────────────── */
+@font-face {
+  font-family: 'Coolvetica';
+  src: url('/fonts/Coolvetica-Rg.otf') format('opentype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Coolvetica Condensed';
+  src: url('/fonts/Coolvetica-Cond.otf') format('opentype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Coolvetica Heavy';
+  src: url('/fonts/Coolvetica-HvComp.otf') format('opentype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Matcha Squishy';
+  src: url('/fonts/Matcha-Squishy.otf') format('opentype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Medio';
+  src: url('/fonts/medio.otf') format('opentype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ─── Fuente de interfaz (Inter — self-hosted via Next.js) ──────────────── */
+/* Inter se inyecta desde app/layout.tsx usando next/font/google, que la     */
+/* descarga en build time y la sirve desde el propio dominio. No hay petición */
+/* a fonts.googleapis.com en runtime.                                        */
+
+/* ─── Base ──────────────────────────────────────────────────────────────── */
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background-color: #f8f9fb; /* surface */
+  color: #191c1e; /* on-surface */
+  font-family: Inter, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ─── Scrollbar personalizada (estilo Stitch) ───────────────────────────── */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f8f9fb;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c3c6d1;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #737780;
+}
+
+/* ─── Números tabulares en tablas ───────────────────────────────────────── */
+/* Alinea las cifras verticalmente en columnas de datos, al estilo Excel.    */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── Celdas editables de la grilla — foco limpio ──────────────────────── */
+.celda-editable:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 2px #003366;
+}
