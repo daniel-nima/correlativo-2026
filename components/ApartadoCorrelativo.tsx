@@ -418,7 +418,9 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   const [conectando, setConectando] = useState<boolean>(false)
   const [desatorando, setDesatorando] = useState<boolean>(false)
   const [mostrarOpcionesImp, setMostrarOpcionesImp] = useState<boolean>(false)
-  const [velocidadIps, setVelocidadIps] = useState<2 | 4 | 6>(4)
+  const [velocidadIps, setVelocidadIps] = useState<2 | 3 | 4 | 6>(4)
+  const [oscuridadZpl, setOscuridadZpl] = useState<number>(18)
+  const [calibrandoSensor, setCalibrandoSensor] = useState<boolean>(false)
   const [cloud, setCloud] = useState<EstadoZebraCloud>({ configurado: false, sn: null, faltan: [] })
 
   useEffect(() => {
@@ -901,6 +903,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
         anioLateral,
         logoImg: logoImgRef.current,
         velocidadIps: perfilId === 'zt411' ? velocidadIps : undefined,
+        oscuridad: perfilId === 'zt411' ? oscuridadZpl : undefined,
       })
 
       let destinoNombre = ''
@@ -973,6 +976,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
       anioLateral,
       logoImg: logoImgRef.current,
       velocidadIps: perfilId === 'zt411' ? velocidadIps : undefined,
+      oscuridad: perfilId === 'zt411' ? oscuridadZpl : undefined,
     })
     const blob = new Blob([zpl], { type: 'text/plain;charset=utf-8' })
     const url = URL.createObjectURL(blob)
@@ -983,6 +987,39 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     a.click()
     document.body.removeChild(a)
     setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  }
+
+  const calibrarSensorZt411 = async () => {
+    const ok = window.confirm(
+      '¿Enviar calibración física de sensor (~JC) a la Zebra ZT411?\n\n' +
+        'La impresora avanzará 2 o 3 etiquetas en blanco para medir el nuevo rollo y alinear el corte.'
+    )
+    if (!ok) return
+    setCalibrandoSensor(true)
+    setMensajeImp('Enviando calibración de sensor (~JC) a la ZT411…')
+    try {
+      if (usarCloudDirecto) {
+        await enviarZplCloud('~JC')
+      } else if (agenteCtx?.hay) {
+        const disp =
+          agenteCtx.impresoras.find((i) => i.uid === elegidaUid) ??
+          agenteCtx.porDefecto ??
+          agenteCtx.impresoras[0]
+        if (!disp) throw new Error('No se encontró impresora Zebra conectada.')
+        await enviarZpl(agenteCtx.base, disp, '~JC')
+      } else {
+        throw new Error('La impresora no está conectada.')
+      }
+      setEstadoImp('enviado')
+      setMensajeImp(
+        'Calibración de sensor (~JC) enviada. Espera a que avance 2-3 etiquetas y luego usa «Probar» para verificar 2 etiquetas.'
+      )
+    } catch (e) {
+      setEstadoImp('error')
+      setMensajeImp((e as Error).message)
+    } finally {
+      setCalibrandoSensor(false)
+    }
   }
 
   const exportarRespaldoMemoria = () => {
@@ -1337,19 +1374,39 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                 <SelectorImpresora valor={perfilId} onCambiar={onCambiarPerfil} />
               </div>
               {perfilId === 'zt411' && (
-                <label className="flex items-center gap-1.5 font-semibold text-on-surface-variant">
-                  Velocidad ZT411:
-                  <select
-                    value={velocidadIps}
-                    onChange={(e) => setVelocidadIps(Number(e.target.value) as 2 | 4 | 6)}
-                    className="rounded-lg border border-outline-variant bg-surface px-2.5 py-1.5 text-xs font-bold text-on-surface"
-                    title="Velocidad física de avance del papel en la ZT411"
+                <>
+                  <label className="flex items-center gap-1.5 font-semibold text-on-surface-variant">
+                    Velocidad:
+                    <select
+                      value={velocidadIps}
+                      onChange={(e) => setVelocidadIps(Number(e.target.value) as 2 | 3 | 4 | 6)}
+                      className="rounded-lg border border-outline-variant bg-surface px-2 py-1.5 text-xs font-bold text-on-surface"
+                      title="Velocidad física de avance del papel en la ZT411"
+                    >
+                      <option value={6}>⚡ 6 IPS (~1.5 min / 1000)</option>
+                      <option value={4}>✅ 4 IPS (~2.3 min / 1000)</option>
+                      <option value={3}>🎯 3 IPS (~3.1 min / 1000)</option>
+                      <option value={2}>🐢 2 IPS (~4.8 min / 1000)</option>
+                    </select>
+                  </label>
+                  <label
+                    className="flex items-center gap-2 font-semibold text-on-surface-variant"
+                    title="Calor real del cabezal (~SD, sin suma extra). Si sale manchado/corrido baja el número; si sale pálido súbelo."
                   >
-                    <option value={6}>⚡ Rápida — 6 IPS (~1.5 min / 1000 etiq.)</option>
-                    <option value={4}>✅ Balanceada — 4 IPS (~2.3 min / 1000 etiq.)</option>
-                    <option value={2}>🐢 Lenta — 2 IPS (~4.8 min / 1000 etiq.)</option>
-                  </select>
-                </label>
+                    <span>
+                      Calor/Tinta: <strong className="font-mono text-primary">{oscuridadZpl}</strong>
+                    </span>
+                    <input
+                      type="range"
+                      min={12}
+                      max={25}
+                      step={1}
+                      value={oscuridadZpl}
+                      onChange={(e) => setOscuridadZpl(Number(e.target.value))}
+                      className="w-24 accent-primary cursor-pointer"
+                    />
+                  </label>
+                </>
               )}
               {agenteCtx?.hay && (
                 <select
@@ -1391,6 +1448,17 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                 Importar registro
                 <input type="file" accept=".json" onChange={importarRespaldoMemoria} className="hidden" />
               </label>
+              {perfilId === 'zt411' && (
+                <button
+                  type="button"
+                  onClick={() => void calibrarSensorZt411()}
+                  disabled={calibrandoSensor}
+                  className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-50"
+                  title="Recalibrar sensor de papel (~JC) al cambiar de rollo"
+                >
+                  {calibrandoSensor ? 'Calibrando…' : '📏 Calibrar sensor (~JC)'}
+                </button>
+              )}
               <button
                 onClick={() => void desatorarCola()}
                 disabled={desatorando}

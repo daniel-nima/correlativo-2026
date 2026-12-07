@@ -860,18 +860,14 @@ export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
     2,
     Math.min(10, Math.round(opciones.velocidadIps ?? (perfil.id === 'zt411' ? 4 : perfil.calidad?.velocidadIps ?? 2)))
   )
-  const oscuridadPorVelocidad =
-    perfil.id === 'zt411'
-      ? velocidad >= 6
-        ? 24
-        : velocidad >= 4
-          ? 22
-          : 20
-      : perfil.calidad?.oscuridad ?? 20
-  const oscuridad = Math.max(0, Math.min(30, Math.round(opciones.oscuridad ?? oscuridadPorVelocidad)))
+  // IMPORTANTE: En ZPL II, ^MD se SUMA encima de ~SD (antes ~SD22 + ^MD6 daba 28/30
+  // y derretía el ribbon produciendo tinta corrida/manchada). Por eso enviamos ^MD0
+  // para que ~SD sea la oscuridad real exacta sin sobrecalentar el cabezal.
+  const oscuridadDefecto = perfil.id === 'zt411' ? 18 : perfil.calidad?.oscuridad ?? 20
+  const oscuridad = Math.max(10, Math.min(28, Math.round(opciones.oscuridad ?? oscuridadDefecto)))
   const sd = `~SD${oscuridad}`
   const pr = `^PR${velocidad},${velocidad},${velocidad}`
-  const md = `^MD${Math.min(30, Math.max(0, oscuridad - 16))}`
+  const md = '^MD0'
 
   const cacheGfa = new Map<string, string | null>()
   const paginas: string[] = []
