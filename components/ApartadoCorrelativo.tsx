@@ -63,8 +63,8 @@ import {
 
 const FUENTE_BASE = "'Liberation Sans Narrow', 'Arial Narrow', Arial, sans-serif"
 
-/** Interruptor para activar la pestaña "Control y Cruce" (poner NEXT_PUBLIC_MOSTRAR_CONTROL=true cuando se libere). */
-const MOSTRAR_CONTROL_Y_CRUCE = process.env.NEXT_PUBLIC_MOSTRAR_CONTROL === 'true'
+/** Pestaña "Control y Cruce" habilitada en producción. */
+const MOSTRAR_CONTROL_Y_CRUCE = true
 
 type Props = {
   perfilId: PerfilZpl['id']
