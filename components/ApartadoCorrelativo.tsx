@@ -887,7 +887,11 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
 
       let destinoNombre = ''
       if (usarCloudDirecto) {
-        const res = await enviarZplCloud(zpl)
+        const res = await enviarZplCloud(zpl, undefined, (parte, total) => {
+          if (total > 1) {
+            setMensajeImp(`Enviando bloque ${parte} de ${total} a Zebra Cloud ZT411…`)
+          }
+        })
         destinoNombre = `Zebra Cloud ZT411 (${res.sn || cloud.sn || 'SN'})`
       } else {
         if (!agenteCtx?.hay) {
