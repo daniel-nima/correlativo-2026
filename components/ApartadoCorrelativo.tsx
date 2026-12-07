@@ -380,6 +380,9 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   // ── Lote actual (por defecto continúa en 1001..1200 → 001001..001200) ──
   const [desde, setDesde] = useState<number>(1001)
   const [cantidad, setCantidad] = useState<number>(200)
+  const [desdeTxt, setDesdeTxt] = useState<string>('1001')
+  const [hastaTxt, setHastaTxt] = useState<string>('1200')
+  const [cantidadTxt, setCantidadTxt] = useState<string>('200')
   const [digitos, setDigitos] = useState<number>(6)
   const [prefijo, setPrefijo] = useState<string>('')
   const [cabeceraTexto, setCabeceraTexto] = useState<string>('UNIVERSIDAD NACIONAL DE INGENIERIA')
@@ -564,6 +567,17 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
 
   const perfil = PERFILES_ZPL[perfilId]
   const hasta = Math.max(desde, desde + Math.max(1, cantidad) - 1)
+
+  // Mantener sincronizados los textos editables cuando `desde` o `cantidad` cambian por botones/nube
+  useEffect(() => {
+    setDesdeTxt(String(desde))
+  }, [desde])
+  useEffect(() => {
+    setCantidadTxt(String(cantidad))
+  }, [cantidad])
+  useEffect(() => {
+    setHastaTxt(String(hasta))
+  }, [hasta])
 
   // Detecta si el rango elegido en Imprimir rápido ya fue impreso y/o entregado en cargo
   const alertaReimpresion = useMemo(() => {
@@ -1205,28 +1219,41 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
             <div className="flex flex-wrap items-center gap-2 text-body-sm">
               <span className="text-label-xs font-semibold text-on-surface-variant">Del</span>
               <input
-                type="number"
-                min={1}
-                max={9999999}
-                value={desde}
+                type="text"
+                inputMode="numeric"
+                value={desdeTxt}
                 onChange={(e) => {
-                  setDesde(Math.max(1, Math.floor(Number(e.target.value) || 1)))
-                  setPaginaPreview(0)
+                  const raw = e.target.value.replace(/[^\d]/g, '')
+                  setDesdeTxt(raw)
+                  if (raw !== '') {
+                    const n = parseInt(raw, 10)
+                    if (n >= 1 && n <= 9999999) {
+                      setDesde(n)
+                      setPaginaPreview(0)
+                    }
+                  }
                 }}
-                className="w-20 rounded-lg border border-outline-variant bg-surface px-2.5 py-1.5 font-mono text-sm font-bold text-on-surface focus:ring-2 focus:ring-primary"
+                onBlur={() => setDesdeTxt(String(desde))}
+                className="w-24 rounded-lg border border-outline-variant bg-surface px-2.5 py-1.5 font-mono text-sm font-bold text-on-surface focus:ring-2 focus:ring-primary"
               />
               <span className="text-label-xs font-semibold text-on-surface-variant">al</span>
               <input
-                type="number"
-                min={desde}
-                max={desde + 4999}
-                value={hasta}
+                type="text"
+                inputMode="numeric"
+                value={hastaTxt}
                 onChange={(e) => {
-                  const nh = Math.max(desde, Math.floor(Number(e.target.value) || desde))
-                  setCantidad(Math.min(5000, nh - desde + 1))
-                  setPaginaPreview(0)
+                  const raw = e.target.value.replace(/[^\d]/g, '')
+                  setHastaTxt(raw)
+                  if (raw !== '') {
+                    const nh = parseInt(raw, 10)
+                    if (nh >= desde) {
+                      setCantidad(Math.min(5000, nh - desde + 1))
+                      setPaginaPreview(0)
+                    }
+                  }
                 }}
-                className="w-20 rounded-lg border border-outline-variant bg-surface px-2.5 py-1.5 font-mono text-sm font-bold text-primary focus:ring-2 focus:ring-primary"
+                onBlur={() => setHastaTxt(String(hasta))}
+                className="w-24 rounded-lg border border-outline-variant bg-surface px-2.5 py-1.5 font-mono text-sm font-bold text-primary focus:ring-2 focus:ring-primary"
               />
               <select
                 value={digitos}
@@ -1269,7 +1296,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                   disabled={estadoImp === 'imprimiendo'}
                   className="rounded-lg border-2 border-primary bg-primary/5 px-3.5 py-2 text-xs font-bold text-primary hover:bg-primary/10 disabled:opacity-50"
                 >
-                  Probar ({perfil.columnas === 2 ? `${codigosLote[0]}, ${codigosLote[1]}` : primeroFormateado})
+                  Probar ({codigosLote.slice(0, perfil.columnas).join(', ') || primeroFormateado})
                 </button>
                 <button
                   onClick={() => void enviarImpresion(codigosLote, false)}
@@ -1552,14 +1579,21 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                 1. ¿Desde qué número empezamos?
               </label>
               <input
-                type="number"
-                min={1}
-                max={9999999}
-                value={desde}
+                type="text"
+                inputMode="numeric"
+                value={desdeTxt}
                 onChange={(e) => {
-                  setDesde(Math.max(1, Math.floor(Number(e.target.value) || 1)))
-                  setPaginaPreview(0)
+                  const raw = e.target.value.replace(/[^\d]/g, '')
+                  setDesdeTxt(raw)
+                  if (raw !== '') {
+                    const n = parseInt(raw, 10)
+                    if (n >= 1 && n <= 9999999) {
+                      setDesde(n)
+                      setPaginaPreview(0)
+                    }
+                  }
                 }}
+                onBlur={() => setDesdeTxt(String(desde))}
                 className="w-full rounded-xl border border-outline-variant bg-surface px-4 py-3 font-mono text-xl font-bold text-primary focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
             </div>
@@ -1569,18 +1603,25 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                 2. ¿Cuántas etiquetas necesitas?
               </label>
               <input
-                type="number"
-                min={1}
-                max={5000}
-                value={cantidad}
+                type="text"
+                inputMode="numeric"
+                value={cantidadTxt}
                 onChange={(e) => {
-                  setCantidad(Math.max(1, Math.min(5000, Math.floor(Number(e.target.value) || 1))))
-                  setPaginaPreview(0)
+                  const raw = e.target.value.replace(/[^\d]/g, '')
+                  setCantidadTxt(raw)
+                  if (raw !== '') {
+                    const n = parseInt(raw, 10)
+                    if (n >= 1) {
+                      setCantidad(Math.min(5000, n))
+                      setPaginaPreview(0)
+                    }
+                  }
                 }}
+                onBlur={() => setCantidadTxt(String(cantidad))}
                 className="w-full rounded-xl border border-outline-variant bg-surface px-4 py-3 font-mono text-xl font-bold text-on-surface focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
-              <div className="mt-2.5 grid grid-cols-4 gap-2">
-                {[50, 100, 200, 500].map((n) => (
+              <div className="mt-2.5 grid grid-cols-5 gap-1.5">
+                {[50, 100, 200, 500, 1000].map((n) => (
                   <button
                     key={n}
                     type="button"
@@ -1679,7 +1720,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                   disabled={estadoImp === 'imprimiendo'}
                   className="w-full rounded-xl border border-outline-variant bg-surface py-2.5 text-sm font-semibold text-on-surface hover:bg-surface-container transition-colors disabled:opacity-50"
                 >
-                  Imprimir prueba ({perfil.columnas === 2 ? `${codigosLote[0]} y ${codigosLote[1]}` : primeroFormateado})
+                  Imprimir prueba ({codigosLote.slice(0, perfil.columnas).join(' y ') || primeroFormateado})
                 </button>
               </div>
             )}
