@@ -3,7 +3,7 @@ import { SELLO_CORRELATIVO_ZPL } from '@/lib/config/sello-correlativo-zpl'
 import { PERFILES_ZPL, PERFIL_ZPL_DEFECTO, type PerfilZpl } from '@/lib/config/perfiles'
 import { FACTOR_ANCHO_FUENTE, ALTURA_FUENTE_MIN, SIMBOLOGIA_ZPL } from '@/lib/config/zebra'
 import { layoutBarcode } from '@/lib/render/zpl'
-import { textoAGfaZpl, imagenAGfaZpl } from '@/lib/render/texto-gfa'
+import { textoAGfaZpl, imagenAGfaZpl, comprimirComandoGfaZpl } from '@/lib/render/texto-gfa'
 
 /**
  * Etiqueta de Correlativo de Inventario 2026 — Diseño inspirado en el modelo
@@ -635,7 +635,11 @@ export function etiquetaCorrelativoZpl(
     partes.push(`^FO${sx},${sy}${gfaLogo}^FS`)
   } else {
     const selloFallback = dimEscudo.anchoDots <= 70 ? SELLO_ZPL : SELLO_CORRELATIVO_ZPL
-    partes.push(`^FO${sx},${sy}${selloFallback.comando}^FS`)
+    const selloComp =
+      obtenerGfa(`sello-comp:${selloFallback.anchoDots}x${selloFallback.altoDots}`, () =>
+        comprimirComandoGfaZpl(selloFallback.comando)
+      ) ?? selloFallback.comando
+    partes.push(`^FO${sx},${sy}${selloComp}^FS`)
   }
 
   // 3. Número correlativo grande con fuente + espaciado + proporción personalizables
@@ -828,6 +832,10 @@ export type OpcionesLoteCorrelativo = {
   tituloLateral?: string
   anioLateral?: string
   logoImg?: HTMLImageElement | null
+  /** Velocidad de impresión en pulgadas/seg (2, 4 o 6 IPS). Por defecto 4 IPS en ZT411. */
+  velocidadIps?: number
+  /** Oscuridad térmica ~SD (0..30). Si no se pasa, se ajusta automáticamente a la velocidad. */
+  oscuridad?: number
 }
 
 /** Genera el ZPL paginado (1 o 2 columnas según perfil) para toda la tanda de correlativos. */
@@ -848,8 +856,19 @@ export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
   const abajo = Math.max(-120, Math.min(120, Math.round(despl.abajoDots)))
   const derecha = Math.max(0, Math.round(despl.derechaDots))
 
-  const oscuridad = perfil.calidad?.oscuridad ?? 20
-  const velocidad = perfil.calidad?.velocidadIps ?? 2
+  const velocidad = Math.max(
+    2,
+    Math.min(10, Math.round(opciones.velocidadIps ?? (perfil.id === 'zt411' ? 4 : perfil.calidad?.velocidadIps ?? 2)))
+  )
+  const oscuridadPorVelocidad =
+    perfil.id === 'zt411'
+      ? velocidad >= 6
+        ? 24
+        : velocidad >= 4
+          ? 22
+          : 20
+      : perfil.calidad?.oscuridad ?? 20
+  const oscuridad = Math.max(0, Math.min(30, Math.round(opciones.oscuridad ?? oscuridadPorVelocidad)))
   const sd = `~SD${oscuridad}`
   const pr = `^PR${velocidad},${velocidad},${velocidad}`
   const md = `^MD${Math.min(30, Math.max(0, oscuridad - 16))}`
@@ -874,13 +893,14 @@ export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
       )
       .join('')
 
+    // ~SD, ^MTT y ^PR solo se envían en la primera fila para que la ZT411
+    // imprima de corrido sin pausarse entre pares de etiquetas.
+    const esPrimera = i === 0
     paginas.push(
-      sd +
+      (esPrimera ? sd : '') +
       '^XA' +
-      '^MTT' +
-      md +
+      (esPrimera ? '^MTT' + md + pr : '') +
       '^CI28' +
-      pr +
       `^PW${anchoPagina}` +
       `^LL${perfil.etiquetaDots.alto}` +
       `^LH${derecha},0` +

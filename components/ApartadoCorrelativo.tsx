@@ -418,6 +418,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   const [conectando, setConectando] = useState<boolean>(false)
   const [desatorando, setDesatorando] = useState<boolean>(false)
   const [mostrarOpcionesImp, setMostrarOpcionesImp] = useState<boolean>(false)
+  const [velocidadIps, setVelocidadIps] = useState<2 | 4 | 6>(4)
   const [cloud, setCloud] = useState<EstadoZebraCloud>({ configurado: false, sn: null, faltan: [] })
 
   useEffect(() => {
@@ -883,8 +884,10 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     }
 
     setEstadoImp('imprimiendo')
-    setMensajeImp('')
+    setMensajeImp(`Preparando ${codigosAImprimir.length} etiqueta(s) en ZPL comprimido…`)
     try {
+      // Ceder un frame al navegador para mostrar el estado antes de rasterizar lotes grandes
+      await new Promise((r) => setTimeout(r, 15))
       if (typeof document !== 'undefined' && document.fonts) {
         await document.fonts.ready
       }
@@ -897,6 +900,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
         tituloLateral,
         anioLateral,
         logoImg: logoImgRef.current,
+        velocidadIps: perfilId === 'zt411' ? velocidadIps : undefined,
       })
 
       let destinoNombre = ''
@@ -968,6 +972,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
       tituloLateral,
       anioLateral,
       logoImg: logoImgRef.current,
+      velocidadIps: perfilId === 'zt411' ? velocidadIps : undefined,
     })
     const blob = new Blob([zpl], { type: 'text/plain;charset=utf-8' })
     const url = URL.createObjectURL(blob)
@@ -1331,6 +1336,21 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
               <div className="w-64">
                 <SelectorImpresora valor={perfilId} onCambiar={onCambiarPerfil} />
               </div>
+              {perfilId === 'zt411' && (
+                <label className="flex items-center gap-1.5 font-semibold text-on-surface-variant">
+                  Velocidad ZT411:
+                  <select
+                    value={velocidadIps}
+                    onChange={(e) => setVelocidadIps(Number(e.target.value) as 2 | 4 | 6)}
+                    className="rounded-lg border border-outline-variant bg-surface px-2.5 py-1.5 text-xs font-bold text-on-surface"
+                    title="Velocidad física de avance del papel en la ZT411"
+                  >
+                    <option value={6}>⚡ Rápida — 6 IPS (~1.5 min / 1000 etiq.)</option>
+                    <option value={4}>✅ Balanceada — 4 IPS (~2.3 min / 1000 etiq.)</option>
+                    <option value={2}>🐢 Lenta — 2 IPS (~4.8 min / 1000 etiq.)</option>
+                  </select>
+                </label>
+              )}
               {agenteCtx?.hay && (
                 <select
                   value={elegidaUid}
