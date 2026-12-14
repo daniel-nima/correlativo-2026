@@ -291,18 +291,27 @@ export function formatearNumeroCorrelativo(
   return `${limpioPrefijo}${String(n).padStart(Math.max(1, Math.min(12, digitos)), '0')}`
 }
 
+export type OrdenImpresionCorrelativo = 'descendente' | 'ascendente'
+
 export function generarListaCorrelativos(
   desde: number,
   hasta: number,
   digitos = 6,
-  prefijo = ''
+  prefijo = '',
+  orden: OrdenImpresionCorrelativo = 'ascendente'
 ): string[] {
   const inicio = Math.max(1, Math.floor(desde))
   const fin = Math.max(inicio, Math.floor(hasta))
   const maxItems = Math.min(fin - inicio + 1, 5000)
   const lista: string[] = []
-  for (let i = 0; i < maxItems; i++) {
-    lista.push(formatearNumeroCorrelativo(inicio + i, digitos, prefijo))
+  if (orden === 'descendente') {
+    for (let i = maxItems - 1; i >= 0; i--) {
+      lista.push(formatearNumeroCorrelativo(inicio + i, digitos, prefijo))
+    }
+  } else {
+    for (let i = 0; i < maxItems; i++) {
+      lista.push(formatearNumeroCorrelativo(inicio + i, digitos, prefijo))
+    }
   }
   return lista
 }

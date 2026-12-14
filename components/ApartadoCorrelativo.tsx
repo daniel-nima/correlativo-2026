@@ -45,6 +45,7 @@ import {
   type GrosorTexto,
   type EstadoMemoriaCorrelativo,
   type RegistroTandaCorrelativo,
+  type OrdenImpresionCorrelativo,
 } from '@/lib/render/zpl-correlativo'
 import SelectorImpresora from './SelectorImpresora'
 import ApartadoCargos from './ApartadoCargos'
@@ -383,6 +384,18 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   const [desdeTxt, setDesdeTxt] = useState<string>('1001')
   const [hastaTxt, setHastaTxt] = useState<string>('1200')
   const [cantidadTxt, setCantidadTxt] = useState<string>('200')
+  /** Orden físico de salida: por defecto descendente (100, 99, 98…) por pedido de jefatura. */
+  const [ordenImpresion, setOrdenImpresion] = useState<OrdenImpresionCorrelativo>('descendente')
+
+  const cambiarOrdenImpresion = (nuevoOrden: OrdenImpresionCorrelativo) => {
+    setOrdenImpresion(nuevoOrden)
+    setPaginaPreview(0)
+    try {
+      localStorage.setItem('etiquetas-uni:correlativo:orden-v1', nuevoOrden)
+    } catch {
+      // ignorar
+    }
+  }
   const [digitos, setDigitos] = useState<number>(6)
   const [prefijo, setPrefijo] = useState<string>('')
   const [cabeceraTexto, setCabeceraTexto] = useState<string>('UNIVERSIDAD NACIONAL DE INGENIERIA')
@@ -498,6 +511,14 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     setContadorManualInput(String(mem.ultimoImpreso))
     setCajas(cajasCorrelativoEfectivas(leerPosicionesCorrelativo()))
     setEstilo(leerEstiloCorrelativo())
+    try {
+      const ordGuardado = localStorage.getItem('etiquetas-uni:correlativo:orden-v1')
+      if (ordGuardado === 'ascendente' || ordGuardado === 'descendente') {
+        setOrdenImpresion(ordGuardado)
+      }
+    } catch {
+      // ignorar
+    }
     setHidratado(true)
     void sincronizarDesdeNube()
   }, [sincronizarDesdeNube])
@@ -613,8 +634,8 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   }, [desde, hasta, memoria.historial, cargosActivos])
 
   const codigosLote = useMemo(
-    () => generarListaCorrelativos(desde, hasta, digitos, prefijo),
-    [desde, hasta, digitos, prefijo]
+    () => generarListaCorrelativos(desde, hasta, digitos, prefijo, ordenImpresion),
+    [desde, hasta, digitos, prefijo, ordenImpresion]
   )
 
   const filasRollo = useMemo(() => {
@@ -961,7 +982,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   }
 
   const imprimirRangoFaltante = async (rDesde: number, rHasta: number) => {
-    const codigos = generarListaCorrelativos(rDesde, rHasta, digitos, prefijo)
+    const codigos = generarListaCorrelativos(rDesde, rHasta, digitos, prefijo, ordenImpresion)
     await enviarImpresion(codigos, false, { desde: rDesde, hasta: rHasta })
   }
 
@@ -1312,6 +1333,24 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
               <span className="rounded-md bg-primary/10 px-2 py-1 font-mono text-xs font-bold text-primary">
                 {primeroFormateado} → {ultimoFormateado} ({codigosLote.length})
               </span>
+              <button
+                type="button"
+                onClick={() =>
+                  cambiarOrdenImpresion(
+                    ordenImpresion === 'descendente' ? 'ascendente' : 'descendente'
+                  )
+                }
+                className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
+                  ordenImpresion === 'descendente'
+                    ? 'border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100'
+                    : 'border-outline-variant bg-surface text-on-surface-variant hover:bg-surface-container'
+                }`}
+                title="Cambiar el orden en que salen las etiquetas de la impresora"
+              >
+                {ordenImpresion === 'descendente'
+                  ? '⬇ Atrás → adelante (100→1)'
+                  : '⬆ Normal (1→100)'}
+              </button>
             </div>
           </div>
 
@@ -1729,13 +1768,45 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
               </div>
             </div>
 
+            <div>
+              <span className="block text-sm font-bold text-on-surface mb-1.5">
+                3. Orden de impresión
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => cambiarOrdenImpresion('descendente')}
+                  className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                    ordenImpresion === 'descendente'
+                      ? 'border-indigo-500 bg-indigo-50 text-indigo-950 ring-2 ring-indigo-500/20'
+                      : 'border-outline-variant bg-surface text-on-surface-variant hover:bg-surface-container'
+                  }`}
+                >
+                  <div className="text-xs font-extrabold">⬇ Atrás → adelante</div>
+                  <div className="mt-0.5 font-mono text-[11px] opacity-80">100, 99, 98…</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => cambiarOrdenImpresion('ascendente')}
+                  className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                    ordenImpresion === 'ascendente'
+                      ? 'border-primary bg-primary/10 text-primary ring-2 ring-primary/20'
+                      : 'border-outline-variant bg-surface text-on-surface-variant hover:bg-surface-container'
+                  }`}
+                >
+                  <div className="text-xs font-extrabold">⬆ Normal</div>
+                  <div className="mt-0.5 font-mono text-[11px] opacity-80">1, 2, 3…</div>
+                </button>
+              </div>
+            </div>
+
             <div className="rounded-xl border border-outline-variant bg-surface-container-low px-4 py-3 text-sm">
               <div className="flex justify-between">
-                <span className="text-on-surface-variant">Primera:</span>
+                <span className="text-on-surface-variant">Sale primero:</span>
                 <strong className="font-mono text-on-surface">{primeroFormateado}</strong>
               </div>
               <div className="flex justify-between mt-1">
-                <span className="text-on-surface-variant">Última:</span>
+                <span className="text-on-surface-variant">Sale última:</span>
                 <strong className="font-mono text-primary">{ultimoFormateado}</strong>
               </div>
             </div>
