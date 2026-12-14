@@ -29,6 +29,7 @@ type Props = {
   prefijo: string
   imprimiendoExterno: boolean
   onImprimirRangoFaltante: (desde: number, hasta: number) => Promise<void>
+  onMarcarRangoImpreso?: (desde: number, hasta: number) => void
 }
 
 export default function ApartadoCargos({
@@ -37,6 +38,7 @@ export default function ApartadoCargos({
   prefijo,
   imprimiendoExterno,
   onImprimirRangoFaltante,
+  onMarcarRangoImpreso,
 }: Props) {
   const [personas, setPersonas] = useState<PersonaCorrelativo[]>([])
   const [cargos, setCargos] = useState<CargoCorrelativo[]>([])
@@ -54,6 +56,9 @@ export default function ApartadoCargos({
 
   const [desdeCargo, setDesdeCargo] = useState<number>(1)
   const [cantidadCargo, setCantidadCargo] = useState<number>(200)
+  const [desdeCargoTxt, setDesdeCargoTxt] = useState<string>('1')
+  const [hastaCargoTxt, setHastaCargoTxt] = useState<string>('200')
+  const [cantidadCargoTxt, setCantidadCargoTxt] = useState<string>('200')
   const [observaciones, setObservaciones] = useState('')
   const [guardandoCargo, setGuardandoCargo] = useState(false)
   const [mensajeForm, setMensajeForm] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null)
@@ -134,19 +139,21 @@ export default function ApartadoCargos({
 
   const hastaCargo = Math.max(desdeCargo, desdeCargo + Math.max(1, cantidadCargo) - 1)
 
+  // Mantener sincronizados los campos de texto cuando el rango cambia por botones o al guardar
+  useEffect(() => {
+    setDesdeCargoTxt(String(desdeCargo))
+  }, [desdeCargo])
+  useEffect(() => {
+    setCantidadCargoTxt(String(cantidadCargo))
+  }, [cantidadCargo])
+  useEffect(() => {
+    setHastaCargoTxt(String(hastaCargo))
+  }, [hastaCargo])
+
   const validacion = useMemo(
     () => verificarRangoParaCargo({ desde: desdeCargo, hasta: hastaCargo }, historial, cargos),
     [desdeCargo, hastaCargo, historial, cargos]
   )
-
-  // Si otro usuario/pestaña registra un cargo que ocupa nuestro "Desde" actual,
-  // continuar automáticamente desde el siguiente número libre sin que tengan que escribirlo.
-  useEffect(() => {
-    if (!rangoInicialAplicado) return
-    if (validacion.conflictos.length > 0 && desdeCargo < resumen.siguienteDisponibleDesde) {
-      setDesdeCargo(resumen.siguienteDisponibleDesde)
-    }
-  }, [rangoInicialAplicado, validacion.conflictos.length, desdeCargo, resumen.siguienteDisponibleDesde])
 
   const personaSeleccionada = useMemo(
     () => personas.find((p) => p.id === personaIdSel) ?? null,
@@ -250,6 +257,17 @@ export default function ApartadoCargos({
     )
     if (!ok) return
     await onImprimirRangoFaltante(rDesde, rHasta)
+  }
+
+  const handleMarcarImpreso = (rDesde: number, rHasta: number) => {
+    if (!onMarcarRangoImpreso) return
+    const cant = rHasta - rDesde + 1
+    const ok = window.confirm(
+      `¿Confirmas que el rango ${fmt(rDesde)} → ${fmt(rHasta)} (${cant} etiquetas) YA FUE IMPRESO físicamente?\n\n` +
+        `Se registrará en el historial de Supabase sin enviar nada a la impresora y podrás generar el cargo de inmediato.`
+    )
+    if (!ok) return
+    onMarcarRangoImpreso(rDesde, rHasta)
   }
 
   const abrirModalIncidencia = (cargo: CargoCorrelativo) => {
@@ -506,18 +524,50 @@ export default function ApartadoCargos({
           </div>
 
           <form onSubmit={handleGenerarCargo} className="space-y-4">
-            {/* Rango: Desde / Cantidad / Hasta */}
-            <div className="grid grid-cols-2 gap-3">
+            {/* Rango: Desde / Hasta / Cantidad (escritura libre) */}
+            <div className="grid grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-xs font-bold text-on-surface-variant mb-1">
                   Desde el Nº
                 </label>
                 <input
-                  type="number"
-                  min={1}
-                  value={desdeCargo}
-                  onChange={(e) => setDesdeCargo(Math.max(1, parseInt(e.target.value || '1', 10)))}
+                  type="text"
+                  inputMode="numeric"
+                  value={desdeCargoTxt}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/[^\d]/g, '')
+                    setDesdeCargoTxt(raw)
+                    if (raw !== '') {
+                      const n = parseInt(raw, 10)
+                      if (n >= 1 && n <= 9999999) {
+                        setDesdeCargo(n)
+                      }
+                    }
+                  }}
+                  onBlur={() => setDesdeCargoTxt(String(desdeCargo))}
                   className="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2 font-mono text-sm font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-on-surface-variant mb-1">
+                  Hasta el Nº
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={hastaCargoTxt}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/[^\d]/g, '')
+                    setHastaCargoTxt(raw)
+                    if (raw !== '') {
+                      const nh = parseInt(raw, 10)
+                      if (nh >= desdeCargo) {
+                        setCantidadCargo(Math.min(50000, nh - desdeCargo + 1))
+                      }
+                    }
+                  }}
+                  onBlur={() => setHastaCargoTxt(String(hastaCargo))}
+                  className="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2 font-mono text-sm font-bold text-primary"
                 />
               </div>
               <div>
@@ -525,13 +575,20 @@ export default function ApartadoCargos({
                   Cantidad
                 </label>
                 <input
-                  type="number"
-                  min={1}
-                  max={50000}
-                  value={cantidadCargo}
-                  onChange={(e) =>
-                    setCantidadCargo(Math.max(1, parseInt(e.target.value || '1', 10)))
-                  }
+                  type="text"
+                  inputMode="numeric"
+                  value={cantidadCargoTxt}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/[^\d]/g, '')
+                    setCantidadCargoTxt(raw)
+                    if (raw !== '') {
+                      const n = parseInt(raw, 10)
+                      if (n >= 1) {
+                        setCantidadCargo(Math.min(50000, n))
+                      }
+                    }
+                  }}
+                  onBlur={() => setCantidadCargoTxt(String(cantidadCargo))}
                   className="w-full rounded-xl border border-outline-variant bg-surface px-3 py-2 font-mono text-sm font-bold"
                 />
               </div>
@@ -556,7 +613,7 @@ export default function ApartadoCargos({
                 )}
               </div>
               <div className="flex gap-1">
-                {[100, 200, 500, 1000].map((n) => (
+                {[200, 500, 1000, 2000].map((n) => (
                   <button
                     key={n}
                     type="button"
@@ -607,17 +664,28 @@ export default function ApartadoCargos({
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {validacion.faltantesImprimir.map((r, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      disabled={imprimiendoExterno}
-                      onClick={() => void handleImprimirFaltante(r.desde, r.hasta)}
-                      className="rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-950 disabled:opacity-60"
-                    >
-                      {imprimiendoExterno
-                        ? 'Enviando a ZT411…'
-                        : `🖨 Imprimir ${fmt(r.desde)}–${fmt(r.hasta)} en ZT411`}
-                    </button>
+                    <div key={idx} className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={imprimiendoExterno}
+                        onClick={() => void handleImprimirFaltante(r.desde, r.hasta)}
+                        className="rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-950 disabled:opacity-60"
+                      >
+                        {imprimiendoExterno
+                          ? 'Enviando a ZT411…'
+                          : `🖨 Imprimir ${fmt(r.desde)}–${fmt(r.hasta)}`}
+                      </button>
+                      {onMarcarRangoImpreso && (
+                        <button
+                          type="button"
+                          onClick={() => handleMarcarImpreso(r.desde, r.hasta)}
+                          className="rounded-lg border border-amber-700 bg-white px-3 py-1.5 text-xs font-bold text-amber-950 hover:bg-amber-100"
+                          title="Si ya imprimiste físicamente estas etiquetas antes, márcalas como impresas sin gastar papel"
+                        >
+                          ✓ Ya las tengo impresas
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               </div>

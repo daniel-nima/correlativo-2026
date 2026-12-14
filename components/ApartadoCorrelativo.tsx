@@ -2428,6 +2428,14 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
           prefijo={prefijo}
           imprimiendoExterno={estadoImp === 'imprimiendo'}
           onImprimirRangoFaltante={imprimirRangoFaltante}
+          onMarcarRangoImpreso={(rDesde, rHasta) => {
+            registrarTandaEnMemoria(
+              rDesde,
+              rHasta,
+              'Registro manual (ya impreso físicamente)',
+              rHasta > memoria.ultimoImpreso
+            )
+          }}
         />
       )}
 
