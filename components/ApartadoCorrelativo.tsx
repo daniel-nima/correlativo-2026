@@ -37,6 +37,8 @@ import {
   guardarEstiloCorrelativo,
   alturaQueEntraCorrelativo,
   zplLoteCorrelativo,
+  zplSeparadorCorrelativo,
+  MAX_HISTORIAL_LOCAL,
   type CajasCorrelativo,
   type BloqueCorrelativo,
   type BloqueTextoCorrelativo,
@@ -58,9 +60,48 @@ import {
   intersectarRangos,
   rangosImpresosDesdeHistorial,
   rangosVigentesCargo,
+  restarRangos,
+  esRegistroNoImpreso,
+  NOTA_NO_IMPRESA,
   type CargoCorrelativo,
   type RangoNumerico,
 } from '@/lib/correlativo/rangos'
+
+/** Etiquetas por envío. Si Zebra Cloud pierde un envío, se pierden como mucho estas. */
+const ETIQUETAS_POR_BLOQUE = 100
+const CLAVE_ULTIMA_TANDA = 'etiquetas-uni:correlativo:ultima-tanda-v1'
+
+/** Resumen de la última tanda enviada, para continuar o reportar faltantes. */
+type UltimaTanda = {
+  desde: number
+  hasta: number
+  orden: OrdenImpresionCorrelativo
+  /** Rangos de cada envío, en el orden en que salieron. */
+  bloques: RangoNumerico[]
+  /** Lo que quedó sin enviar o se reportó como no impreso. */
+  pendiente: RangoNumerico | null
+  fechaIso: string
+}
+
+/** Rango numérico de cada bloque de `tam` etiquetas, en el orden físico de salida. */
+function partirEnBloques(
+  desde: number,
+  hasta: number,
+  orden: OrdenImpresionCorrelativo,
+  tam: number
+): RangoNumerico[] {
+  const res: RangoNumerico[] = []
+  if (orden === 'descendente') {
+    for (let fin = hasta; fin >= desde; fin -= tam) {
+      res.push({ desde: Math.max(desde, fin - tam + 1), hasta: fin })
+    }
+  } else {
+    for (let ini = desde; ini <= hasta; ini += tam) {
+      res.push({ desde: ini, hasta: Math.min(hasta, ini + tam - 1) })
+    }
+  }
+  return res
+}
 
 const FUENTE_BASE = "'Liberation Sans Narrow', 'Arial Narrow', Arial, sans-serif"
 
@@ -372,6 +413,36 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
 
   // ── Memoria persistente (global + caché local) ──
   const [memoria, setMemoria] = useState<EstadoMemoriaCorrelativo>(ESTADO_MEMORIA_INICIAL)
+  const memoriaRef = useRef<EstadoMemoriaCorrelativo>(memoria)
+  memoriaRef.current = memoria
+
+  // ── Tanda por bloques: progreso, detener y "me quedé en…" ──
+  const detenerTandaRef = useRef(false)
+  const [tandaEnCurso, setTandaEnCurso] = useState(false)
+  const [ultimaTanda, setUltimaTanda] = useState<UltimaTanda | null>(null)
+  const [reporteModo, setReporteModo] = useState<'corte' | 'tramo' | null>(null)
+  const [reporteUltimaBien, setReporteUltimaBien] = useState('')
+  const [reporteDesde, setReporteDesde] = useState('')
+  const [reporteHasta, setReporteHasta] = useState('')
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(CLAVE_ULTIMA_TANDA)
+      if (raw) setUltimaTanda(JSON.parse(raw) as UltimaTanda)
+    } catch {
+      // ignorar
+    }
+  }, [])
+
+  const guardarUltimaTanda = (t: UltimaTanda | null) => {
+    setUltimaTanda(t)
+    try {
+      if (t) localStorage.setItem(CLAVE_ULTIMA_TANDA, JSON.stringify(t))
+      else localStorage.removeItem(CLAVE_ULTIMA_TANDA)
+    } catch {
+      // ignorar
+    }
+  }
   const [hidratado, setHidratado] = useState(false)
   const [globalActivo, setGlobalActivo] = useState<boolean | null>(null)
   const [sincronizando, setSincronizando] = useState(false)
@@ -804,8 +875,12 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
       rangoDesde: number,
       rangoHasta: number,
       nombreImpresora: string,
-      avanzarContador: boolean
+      avanzarContador: boolean,
+      nota?: string
     ) => {
+      // Usar siempre la memoria más reciente: una tanda por bloques tarda minutos
+      // y entretanto la nube puede haber actualizado el historial.
+      const memoria = memoriaRef.current
       const cant = rangoHasta - rangoDesde + 1
       const registro: RegistroTandaCorrelativo = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -821,6 +896,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
         anioLateral,
         impresora: nombreImpresora,
         usuarioEmail: usuarioEmail ?? undefined,
+        ...(nota ? { nota } : {}),
       }
       const nuevoUltimo = avanzarContador
         ? Math.max(memoria.ultimoImpreso, rangoHasta)
@@ -832,7 +908,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
         prefijo,
         tituloLateral,
         anioLateral,
-        historial: [registro, ...memoria.historial].slice(0, 200),
+        historial: [registro, ...memoria.historial].slice(0, MAX_HISTORIAL_LOCAL),
       }
       setMemoria(nuevoEstado)
       guardarMemoriaCorrelativo(nuevoEstado)
@@ -860,7 +936,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
         }
       })
     },
-    [memoria, digitos, prefijo, tituloLateral, anioLateral, usuarioEmail]
+    [digitos, prefijo, tituloLateral, anioLateral, usuarioEmail]
   )
 
   const conectarImpresora = async () => {
@@ -876,8 +952,9 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   const enviarImpresion = async (
     codigosAImprimir: string[],
     esPrueba = false,
-    rangoOverride?: { desde: number; hasta: number }
-  ) => {
+    rangoOverride?: { desde: number; hasta: number },
+    zplSeparador?: string
+  ): Promise<boolean> => {
     // Si es impresión normal y el rango ya fue impreso antes, exigir confirmación explícita
     if (!esPrueba && !rangoOverride && alertaReimpresion.cantidadYaImpresa > 0) {
       const fmtNum = (n: number) => formatearNumeroCorrelativo(n, digitos, prefijo)
@@ -903,19 +980,37 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
           avisoCargos +
           `\n\n¿Seguro que deseas VOLVER A IMPRIMIR este rango (por ejemplo, por pérdida o daño)?`
       )
-      if (!ok) return
+      if (!ok) return false
     }
 
     setEstadoImp('imprimiendo')
     setMensajeImp(`Preparando ${codigosAImprimir.length} etiqueta(s) en ZPL comprimido…`)
-    try {
-      // Ceder un frame al navegador para mostrar el estado antes de rasterizar lotes grandes
-      await new Promise((r) => setTimeout(r, 15))
-      if (typeof document !== 'undefined' && document.fonts) {
-        await document.fonts.ready
+
+    // ── Destino: Zebra Cloud o Browser Print ──
+    let destinoNombre = usarCloudDirecto ? `Zebra Cloud ZT411 (${cloud.sn || 'SN'})` : ''
+    let disp: DispositivoZebra | undefined
+    if (!usarCloudDirecto) {
+      if (!agenteCtx?.hay) {
+        setEstadoImp('error')
+        setMensajeImp('Zebra Browser Print no está conectado. Pulse «Conectar Zebra».')
+        return false
       }
-      const zpl = zplLoteCorrelativo({
-        codigos: codigosAImprimir,
+      disp =
+        agenteCtx.impresoras.find((i) => i.uid === elegidaUid) ??
+        agenteCtx.porDefecto ??
+        agenteCtx.impresoras[0]
+      if (!disp) {
+        setEstadoImp('error')
+        setMensajeImp('No se encontró ninguna impresora Zebra.')
+        return false
+      }
+      destinoNombre = disp.name
+    }
+    const baseAgente = agenteCtx?.hay ? agenteCtx.base : ''
+
+    const armarZpl = (codigos: string[]) =>
+      zplLoteCorrelativo({
+        codigos,
         perfilId,
         cajas,
         estilo,
@@ -927,64 +1022,227 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
         oscuridad: perfilId === 'zt411' ? oscuridadZpl : undefined,
       })
 
-      let destinoNombre = ''
+    const enviar = async (zpl: string) => {
       if (usarCloudDirecto) {
-        const res = await enviarZplCloud(zpl, undefined, (parte, total) => {
-          if (total > 1) {
-            setMensajeImp(`Enviando bloque ${parte} de ${total} a Zebra Cloud ZT411…`)
-          }
-        })
-        destinoNombre = `Zebra Cloud ZT411 (${res.sn || cloud.sn || 'SN'})`
-      } else {
-        if (!agenteCtx?.hay) {
-          setEstadoImp('error')
-          setMensajeImp('Zebra Browser Print no está conectado. Pulse «Conectar Zebra».')
-          return
-        }
-        const disp: DispositivoZebra | undefined =
-          agenteCtx.impresoras.find((i) => i.uid === elegidaUid) ??
-          agenteCtx.porDefecto ??
-          agenteCtx.impresoras[0]
-        if (!disp) {
-          setEstadoImp('error')
-          setMensajeImp('No se encontró ninguna impresora Zebra.')
-          return
-        }
-        await enviarZpl(agenteCtx.base, disp, zpl)
-        destinoNombre = disp.name
+        const res = await enviarZplCloud(zpl)
+        if (res.sn) destinoNombre = `Zebra Cloud ZT411 (${res.sn})`
+      } else if (disp) {
+        await enviarZpl(baseAgente, disp, zpl)
       }
+    }
 
-      setEstadoImp('enviado')
+    // Ceder un frame al navegador para mostrar el estado antes de rasterizar
+    await new Promise((r) => setTimeout(r, 15))
+    if (typeof document !== 'undefined' && document.fonts) {
+      await document.fonts.ready
+    }
 
-      if (esPrueba) {
+    if (esPrueba) {
+      try {
+        await enviar(armarZpl(codigosAImprimir))
+        setEstadoImp('enviado')
         setMensajeImp(
           `Prueba enviada (${codigosAImprimir.join(', ')}) a ${destinoNombre}. El contador no cambió.`
         )
-      } else {
-        const rDesde = rangoOverride ? rangoOverride.desde : desde
-        const rHasta = rangoOverride ? rangoOverride.hasta : hasta
-        registrarTandaEnMemoria(
-          rDesde,
-          rHasta,
-          destinoNombre,
-          rangoOverride ? true : actualizarContadorAlImprimir
-        )
-        const dFmt = formatearNumeroCorrelativo(rDesde, digitos, prefijo)
-        const hFmt = formatearNumeroCorrelativo(rHasta, digitos, prefijo)
+      } catch (e) {
+        setEstadoImp('error')
+        setMensajeImp((e as Error).message)
+      }
+      return true
+    }
+
+    // ── Tanda real: se manda de a ETIQUETAS_POR_BLOQUE y solo se registra lo enviado ──
+    const rDesde = rangoOverride ? rangoOverride.desde : desde
+    const rHasta = rangoOverride ? rangoOverride.hasta : hasta
+    const orden = ordenImpresion
+    const total = rHasta - rDesde + 1
+    const fmt = (n: number) => formatearNumeroCorrelativo(n, digitos, prefijo)
+    const txtRango = (r: RangoNumerico) =>
+      orden === 'descendente' ? `${fmt(r.hasta)} → ${fmt(r.desde)}` : `${fmt(r.desde)} → ${fmt(r.hasta)}`
+    const bloques = partirEnBloques(rDesde, rHasta, orden, ETIQUETAS_POR_BLOQUE)
+
+    // Tiempo aproximado que la impresora tarda en sacar un bloque. Con Zebra Cloud
+    // se espera eso antes de mandar el siguiente, para no amontonar trabajos en la
+    // impresora (cuando se amontonan, Zebra Cloud puede perder alguno sin avisar).
+    const velocidad = perfilId === 'zt411' ? velocidadIps : perfil.calidad?.velocidadIps ?? 2
+    const segPorFila = (perfil.etiquetaDots.alto / 203 + 0.125) / velocidad
+
+    const enviados: RangoNumerico[] = []
+    let fallo: Error | null = null
+    detenerTandaRef.current = false
+    setTandaEnCurso(true)
+    setReporteModo(null)
+    try {
+      if (zplSeparador) {
+        setMensajeImp(`Enviando separador del tramo ${txtRango({ desde: rDesde, hasta: rHasta })}…`)
+        await enviar(zplSeparador)
+      }
+      for (let i = 0; i < bloques.length; i++) {
+        if (detenerTandaRef.current) break
+        const b = bloques[i]
+        if (!b) continue
+        const yaEnviadas = contarEnRangos(enviados)
         setMensajeImp(
-          `Lote ${dFmt} – ${hFmt} (${codigosAImprimir.length} etiq.) enviado a ${destinoNombre}.`
+          `Enviando bloque ${i + 1} de ${bloques.length} (${txtRango(b)})… ${yaEnviadas} de ${total} enviadas.`
         )
+        const codigos = generarListaCorrelativos(b.desde, b.hasta, digitos, prefijo, orden)
+        await enviar(armarZpl(codigos))
+        enviados.push(b)
+
+        // Con separador (varios tramos seguidos) también se espera tras el último
+        // bloque, porque enseguida viene el tramo siguiente.
+        if (usarCloudDirecto && (i < bloques.length - 1 || zplSeparador)) {
+          const filas = Math.ceil(codigos.length / perfil.columnas)
+          const fin = Date.now() + filas * segPorFila * 900
+          while (Date.now() < fin && !detenerTandaRef.current) {
+            const seg = Math.max(1, Math.ceil((fin - Date.now()) / 1000))
+            setMensajeImp(
+              `Bloque ${i + 1} de ${bloques.length} enviado (${txtRango(b)}). ` +
+                `Esperando ~${seg} s a que la impresora lo termine… ${contarEnRangos(enviados)} de ${total} enviadas.`
+            )
+            await new Promise((r) => setTimeout(r, 500))
+          }
+        }
       }
     } catch (e) {
-      setEstadoImp('error')
-      setMensajeImp((e as Error).message)
+      fallo = e as Error
+    } finally {
+      setTandaEnCurso(false)
     }
+
+    const enviadas = contarEnRangos(enviados)
+    let pendiente: RangoNumerico | null = null
+    if (enviadas > 0) {
+      const minE = Math.min(...enviados.map((r) => r.desde))
+      const maxE = Math.max(...enviados.map((r) => r.hasta))
+      registrarTandaEnMemoria(
+        minE,
+        maxE,
+        destinoNombre,
+        rangoOverride ? true : actualizarContadorAlImprimir
+      )
+      if (enviadas < total) {
+        pendiente =
+          orden === 'descendente'
+            ? { desde: rDesde, hasta: minE - 1 }
+            : { desde: maxE + 1, hasta: rHasta }
+      }
+    } else {
+      pendiente = { desde: rDesde, hasta: rHasta }
+    }
+
+    guardarUltimaTanda({
+      desde: rDesde,
+      hasta: rHasta,
+      orden,
+      bloques: enviados,
+      pendiente,
+      fechaIso: new Date().toISOString(),
+    })
+
+    const txtPend = pendiente ? `${fmt(pendiente.desde)} – ${fmt(pendiente.hasta)}` : ''
+    if (fallo) {
+      setEstadoImp('error')
+      setMensajeImp(
+        `Error en el bloque ${enviados.length + 1}: ${fallo.message} — Se enviaron ${enviadas} de ${total}. ` +
+          `Lo que no se envió (${txtPend}) NO quedó registrado como impreso. ` +
+          `Revisa la impresora y pulsa «Continuar».`
+      )
+    } else if (pendiente) {
+      setEstadoImp('error')
+      setMensajeImp(
+        `Tanda detenida: se enviaron ${enviadas} de ${total}. Falta ${txtPend}; pulsa «Continuar» cuando la impresora esté lista.`
+      )
+    } else {
+      setEstadoImp('enviado')
+      setMensajeImp(
+        `Tanda ${fmt(rDesde)} – ${fmt(rHasta)} (${total} etiq.) enviada en ${bloques.length} bloque(s) a ${destinoNombre}. ` +
+          `Si al revisar el rollo falta algún tramo, repórtalo en «¿Faltaron etiquetas?».`
+      )
+    }
+    return !fallo && !pendiente
   }
 
   const imprimirRangoFaltante = async (rDesde: number, rHasta: number) => {
     const codigos = generarListaCorrelativos(rDesde, rHasta, digitos, prefijo, ordenImpresion)
     await enviarImpresion(codigos, false, { desde: rDesde, hasta: rHasta })
   }
+
+  /**
+   * Reimprime varios tramos faltantes en un solo rollo, con una fila separadora
+   * antes de cada tramo que dice entre qué números va, para cortarlo y pegarlo
+   * en su lugar sin dejar huecos.
+   */
+  const imprimirTramosConSeparadores = async (tramos: RangoNumerico[]) => {
+    const fmt = (n: number) => formatearNumeroCorrelativo(n, digitos, prefijo)
+    const total = contarEnRangos(tramos)
+    const ok = window.confirm(
+      `Se reimprimirán ${tramos.length} tramo(s) (${total} etiquetas) en un solo rollo.\n\n` +
+        'Antes de cada tramo sale una fila SEPARADORA que dice entre qué números va ese tramo. ' +
+        'Córtala, descártala y pega el tramo en su lugar.\n\n' +
+        tramos.map((t) => `  • ${fmt(t.desde)} – ${fmt(t.hasta)} (${t.hasta - t.desde + 1})`).join('\n') +
+        '\n\n¿Continuar?'
+    )
+    if (!ok) return
+    for (let i = 0; i < tramos.length; i++) {
+      const t = tramos[i]
+      if (!t) continue
+      const separador = zplSeparadorCorrelativo(
+        [
+          [`TRAMO ${i + 1}/${tramos.length}`, `${fmt(t.desde)} a ${fmt(t.hasta)}`],
+          [`Va entre ${fmt(t.desde - 1)}`, `y ${fmt(t.hasta + 1)}`],
+        ],
+        perfilId
+      )
+      const codigos = generarListaCorrelativos(t.desde, t.hasta, digitos, prefijo, ordenImpresion)
+      const completo = await enviarImpresion(codigos, false, { desde: t.desde, hasta: t.hasta }, separador)
+      if (!completo) return
+    }
+    setEstadoImp('enviado')
+    setMensajeImp(
+      `Listo: ${tramos.length} tramo(s), ${total} etiquetas reimpresas con separadores. Corta cada tramo y pégalo en su lugar.`
+    )
+  }
+
+  /**
+   * Registra en el historial que un rango NO salió de la impresora. Desde ese
+   * momento deja de contar como impreso (Cargos lo mostrará como "falta
+   * imprimir") hasta que se reimprima.
+   */
+  const reportarNoImpresas = (rDesde: number, rHasta: number) => {
+    const fmt = (n: number) => formatearNumeroCorrelativo(n, digitos, prefijo)
+    const cant = rHasta - rDesde + 1
+    const ok = window.confirm(
+      `¿Marcar ${cant} etiqueta(s) del ${fmt(rDesde)} al ${fmt(rHasta)} como NO IMPRESAS?\n\n` +
+        'Dejarán de contar como impresas hasta que las vuelvas a imprimir con «Continuar / imprimir lo que falta».\n' +
+        'Si ya figuran en un cargo, el cargo no cambia: solo hay que reimprimirlas y entregarlas.'
+    )
+    if (!ok) return
+    registrarTandaEnMemoria(
+      rDesde,
+      rHasta,
+      'Reporte: no salieron de la impresora',
+      false,
+      `${NOTA_NO_IMPRESA}: reportadas como no impresas`
+    )
+    setReporteModo(null)
+    setReporteUltimaBien('')
+    setReporteDesde('')
+    setReporteHasta('')
+    setEstadoImp('listo')
+    setMensajeImp(
+      `Marcadas como no impresas: ${fmt(rDesde)} – ${fmt(rHasta)} (${cant}). Aparecen abajo en «Por reimprimir».`
+    )
+  }
+
+  /** Tramos reportados como "no salieron" que todavía no se reimprimieron. */
+  const porReimprimir = useMemo(() => {
+    const reportados = memoria.historial
+      .filter(esRegistroNoImpreso)
+      .map((r) => ({ desde: r.desde, hasta: r.hasta }))
+    if (reportados.length === 0) return []
+    return restarRangos(reportados, rangosImpresosDesdeHistorial(memoria.historial))
+  }, [memoria.historial])
 
   const descargarArchivoZpl = () => {
     const zpl = zplLoteCorrelativo({
@@ -1520,7 +1778,202 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                   : 'border-outline-variant bg-surface-container text-on-surface'
             }`}
           >
-            {mensajeImp}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{mensajeImp}</span>
+              {tandaEnCurso && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    detenerTandaRef.current = true
+                    setMensajeImp('Deteniendo: se termina el bloque actual y no se manda el siguiente…')
+                  }}
+                  className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800"
+                >
+                  ⏹ Detener (se acabó el rollo / ribbon)
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Última tanda: continuar lo que faltó y reportar etiquetas que no salieron */}
+        {!tandaEnCurso && (
+          <div className="mt-3 rounded-xl border border-outline-variant bg-surface-container-lowest p-3 text-xs space-y-2.5">
+            {ultimaTanda && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-on-surface-variant">Última tanda:</span>
+                <strong className="font-mono">
+                  {formatearNumeroCorrelativo(ultimaTanda.desde, digitos, prefijo)} –{' '}
+                  {formatearNumeroCorrelativo(ultimaTanda.hasta, digitos, prefijo)}
+                </strong>
+                {ultimaTanda.pendiente ? (
+                  <>
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-900">
+                      Falta {formatearNumeroCorrelativo(ultimaTanda.pendiente.desde, digitos, prefijo)} –{' '}
+                      {formatearNumeroCorrelativo(ultimaTanda.pendiente.hasta, digitos, prefijo)} (
+                      {ultimaTanda.pendiente.hasta - ultimaTanda.pendiente.desde + 1})
+                    </span>
+                    <button
+                      type="button"
+                      disabled={estadoImp === 'imprimiendo'}
+                      onClick={() => {
+                        const p = ultimaTanda.pendiente
+                        if (p) void imprimirRangoFaltante(p.desde, p.hasta)
+                      }}
+                      className="rounded-lg bg-primary px-3 py-1.5 font-bold text-on-primary hover:bg-primary-container disabled:opacity-50"
+                    >
+                      ▶ Continuar / imprimir lo que falta
+                    </button>
+                  </>
+                ) : (
+                  <span className="text-on-surface-variant">
+                    completa · la última etiqueta del rollo debería ser la{' '}
+                    <strong className="font-mono">
+                      {formatearNumeroCorrelativo(
+                        ultimaTanda.orden === 'descendente' ? ultimaTanda.desde : ultimaTanda.hasta,
+                        digitos,
+                        prefijo
+                      )}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            )}
+
+            {porReimprimir.length > 0 && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 space-y-1.5">
+                <p className="font-extrabold text-amber-950">
+                  Por reimprimir ({contarEnRangos(porReimprimir).toLocaleString('es-PE')} etiquetas que no
+                  salieron):
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {porReimprimir.map((r) => (
+                    <button
+                      key={`${r.desde}-${r.hasta}`}
+                      type="button"
+                      disabled={estadoImp === 'imprimiendo'}
+                      onClick={() => void imprimirRangoFaltante(r.desde, r.hasta)}
+                      className="rounded-lg bg-amber-900 px-2.5 py-1 font-mono font-bold text-white hover:bg-amber-950 disabled:opacity-50"
+                      title="Reimprimir este tramo"
+                    >
+                      🖨 {formatearNumeroCorrelativo(r.desde, digitos, prefijo)}–
+                      {formatearNumeroCorrelativo(r.hasta, digitos, prefijo)} ({r.hasta - r.desde + 1})
+                    </button>
+                  ))}
+                </div>
+                {porReimprimir.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={estadoImp === 'imprimiendo'}
+                    onClick={() => void imprimirTramosConSeparadores(porReimprimir)}
+                    className="rounded-lg bg-primary px-3 py-1.5 font-bold text-on-primary hover:bg-primary-container disabled:opacity-50"
+                  >
+                    🖨 Reimprimir todos juntos, con separador entre tramos
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-on-surface">¿Faltaron etiquetas?</span>
+              {ultimaTanda && (
+                <button
+                  type="button"
+                  onClick={() => setReporteModo(reporteModo === 'corte' ? null : 'corte')}
+                  className={`rounded-lg border px-2.5 py-1 font-semibold ${
+                    reporteModo === 'corte' ? 'border-primary bg-primary/10' : 'border-outline-variant'
+                  }`}
+                >
+                  Se cortó: me quedé en…
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setReporteModo(reporteModo === 'tramo' ? null : 'tramo')}
+                className={`rounded-lg border px-2.5 py-1 font-semibold ${
+                  reporteModo === 'tramo' ? 'border-primary bg-primary/10' : 'border-outline-variant'
+                }`}
+              >
+                Falta un tramo (del … al …)
+              </button>
+            </div>
+
+            {reporteModo === 'corte' && ultimaTanda && (
+              <div className="flex flex-wrap items-center gap-2">
+                <label>
+                  La última etiqueta que <strong>sí</strong> salió bien fue la{' '}
+                  <input
+                    inputMode="numeric"
+                    value={reporteUltimaBien}
+                    onChange={(e) => setReporteUltimaBien(e.target.value.replace(/\D/g, ''))}
+                    className="w-24 rounded-md border border-outline-variant px-2 py-1 font-mono"
+                    placeholder="022144"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const n = Number(reporteUltimaBien)
+                    if (!Number.isFinite(n) || n < ultimaTanda.desde || n > ultimaTanda.hasta) {
+                      window.alert('Ese número no está dentro de la última tanda.')
+                      return
+                    }
+                    const r =
+                      ultimaTanda.orden === 'descendente'
+                        ? { desde: ultimaTanda.desde, hasta: n - 1 }
+                        : { desde: n + 1, hasta: ultimaTanda.hasta }
+                    if (r.hasta < r.desde) {
+                      window.alert('Esa fue la última etiqueta de la tanda: no falta nada.')
+                      return
+                    }
+                    reportarNoImpresas(r.desde, r.hasta)
+                  }}
+                  className="rounded-lg bg-amber-800 px-3 py-1.5 font-bold text-white hover:bg-amber-900"
+                >
+                  Marcar el resto como no impreso
+                </button>
+              </div>
+            )}
+
+            {reporteModo === 'tramo' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <label>
+                  Del{' '}
+                  <input
+                    inputMode="numeric"
+                    value={reporteDesde}
+                    onChange={(e) => setReporteDesde(e.target.value.replace(/\D/g, ''))}
+                    className="w-24 rounded-md border border-outline-variant px-2 py-1 font-mono"
+                    placeholder="022145"
+                  />
+                </label>
+                <label>
+                  al{' '}
+                  <input
+                    inputMode="numeric"
+                    value={reporteHasta}
+                    onChange={(e) => setReporteHasta(e.target.value.replace(/\D/g, ''))}
+                    className="w-24 rounded-md border border-outline-variant px-2 py-1 font-mono"
+                    placeholder="022458"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const d = Number(reporteDesde)
+                    const h = Number(reporteHasta)
+                    if (!reporteDesde || !reporteHasta || !(d >= 1) || h < d) {
+                      window.alert('Escribe un rango válido (el primero menor o igual que el segundo).')
+                      return
+                    }
+                    reportarNoImpresas(d, h)
+                  }}
+                  className="rounded-lg bg-amber-800 px-3 py-1.5 font-bold text-white hover:bg-amber-900"
+                >
+                  Marcar como no impresas
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -2476,15 +2929,25 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                 <tbody className="divide-y divide-outline-variant/50">
                   {memoria.historial.map((item) => {
                     const f = new Date(item.fechaIso)
+                    const noImpresa = esRegistroNoImpreso(item)
                     return (
-                      <tr key={item.id} className="hover:bg-surface-container-low">
+                      <tr
+                        key={item.id}
+                        className={noImpresa ? 'bg-amber-50 hover:bg-amber-100' : 'hover:bg-surface-container-low'}
+                      >
                         <td className="py-2.5 pr-3 font-mono text-xs text-on-surface-variant">
                           {f.toLocaleDateString('es-PE')} {f.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}
                         </td>
                         <td className="py-2.5 px-3 font-mono font-bold text-primary">
                           {item.DesdeFormateado} → {item.HastaFormateado}
                         </td>
-                        <td className="py-2.5 px-3 font-mono">{item.cantidad}</td>
+                        <td className="py-2.5 px-3 font-mono">
+                          {noImpresa ? (
+                            <span className="font-bold text-amber-900">−{item.cantidad} no salieron</span>
+                          ) : (
+                            item.cantidad
+                          )}
+                        </td>
                         <td
                           className="py-2.5 px-3 text-xs text-on-surface-variant"
                           title={item.usuarioEmail || undefined}

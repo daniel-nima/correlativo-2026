@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { crearClienteSupabaseServidor } from '@/lib/supabase/server'
+import { leerTodasLasFilas } from '@/lib/supabase/leer-todo'
 import {
   CORRELATIVO_BASE_IMPRESO,
   ESTADO_MEMORIA_INICIAL,
@@ -92,14 +93,17 @@ async function leerEstadoSupabase(supabase: SupabaseClient): Promise<EstadoMemor
       .select('id, ultimo_impreso, digitos, prefijo, titulo_lateral, anio_lateral, updated_at, updated_by')
       .eq('id', 1)
       .maybeSingle<FilaEstadoDb>(),
-    supabase
-      .from('correlativo_historial')
-      .select(
-        'id, fecha_iso, desde, hasta, cantidad, digitos, prefijo, desde_formateado, hasta_formateado, titulo_lateral, anio_lateral, impresora, usuario_email, nota'
-      )
-      .order('fecha_iso', { ascending: false })
-      .limit(300)
-      .returns<FilaHistorialDb[]>(),
+    leerTodasLasFilas<FilaHistorialDb>((d, h) =>
+      supabase
+        .from('correlativo_historial')
+        .select(
+          'id, fecha_iso, desde, hasta, cantidad, digitos, prefijo, desde_formateado, hasta_formateado, titulo_lateral, anio_lateral, impresora, usuario_email, nota'
+        )
+        .order('fecha_iso', { ascending: false })
+        .order('id', { ascending: true })
+        .range(d, h)
+        .returns<FilaHistorialDb[]>()
+    ),
   ])
 
   if (resEstado.error) {
@@ -141,7 +145,7 @@ async function leerEstadoSupabase(supabase: SupabaseClient): Promise<EstadoMemor
     await supabase
       .from('correlativo_historial')
       .upsert(registroAFila(base, 'sistema'), { onConflict: 'id' })
-    historial = [...historial, { ...base, usuarioEmail: 'sistema' }].slice(0, 300)
+    historial = [...historial, { ...base, usuarioEmail: 'sistema' }]
   }
 
   return {
@@ -321,7 +325,7 @@ export async function POST(request: Request) {
       }
 
       if (Array.isArray(est.historial) && est.historial.length > 0) {
-        const filas = est.historial.slice(0, 300).map((r) => registroAFila(r, r.usuarioEmail ?? emailUsuario))
+        const filas = est.historial.map((r) => registroAFila(r, r.usuarioEmail ?? emailUsuario))
         const { error: errHist } = await supabase
           .from('correlativo_historial')
           .upsert(filas, { onConflict: 'id' })

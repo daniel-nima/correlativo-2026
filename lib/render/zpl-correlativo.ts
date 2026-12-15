@@ -368,6 +368,12 @@ const REGISTRO_BASE_1_A_1000: RegistroTandaCorrelativo = {
   nota: 'Lote inicial ya impreso del 1 al 1000',
 }
 
+/**
+ * Tope del historial guardado en esta PC. Antes era 200 y las tandas antiguas
+ * se olvidaban (salían como "falta imprimir" aunque sí se imprimieron).
+ */
+export const MAX_HISTORIAL_LOCAL = 20000
+
 export const ESTADO_MEMORIA_INICIAL: EstadoMemoriaCorrelativo = {
   ultimoImpreso: CORRELATIVO_BASE_IMPRESO,
   digitos: 6,
@@ -387,13 +393,13 @@ export function leerMemoriaCorrelativo(): EstadoMemoriaCorrelativo {
       typeof parsed.ultimoImpreso === 'number' && parsed.ultimoImpreso >= 0
         ? Math.floor(parsed.ultimoImpreso)
         : 0
-    const historialGuardado = Array.isArray(parsed.historial) ? parsed.historial.slice(0, 200) : []
+    const historialGuardado = Array.isArray(parsed.historial) ? parsed.historial.slice(0, MAX_HISTORIAL_LOCAL) : []
     const tieneBase = historialGuardado.some(
       (r) => r.id === REGISTRO_BASE_1_A_1000.id || (r.desde <= 1 && r.hasta >= CORRELATIVO_BASE_IMPRESO)
     )
     const historial = tieneBase
       ? historialGuardado
-      : [...historialGuardado, REGISTRO_BASE_1_A_1000].slice(0, 200)
+      : [...historialGuardado, REGISTRO_BASE_1_A_1000].slice(0, MAX_HISTORIAL_LOCAL)
 
     return {
       ultimoImpreso: Math.max(CORRELATIVO_BASE_IMPRESO, ultimoGuardado),
@@ -418,7 +424,7 @@ export function guardarMemoriaCorrelativo(estado: EstadoMemoriaCorrelativo): voi
       LS_KEY_MEMORIA,
       JSON.stringify({
         ...estado,
-        historial: estado.historial.slice(0, 200),
+        historial: estado.historial.slice(0, MAX_HISTORIAL_LOCAL),
       })
     )
   } catch {
@@ -918,4 +924,44 @@ export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
   const restaurar = perfil.calidad?.oscuridadOriginalRestaurar
   const lote = paginas.join('\n')
   return restaurar !== undefined && paginas.length > 0 ? `${lote}\n~SD${restaurar}` : lote
+}
+
+/**
+ * Una fila separadora (sin correlativo ni código de barras) para reimprimir
+ * varios tramos en un mismo rollo: indica dónde va cada tramo para poder
+ * cortarlo y pegarlo en su lugar. Se descarta al armar el rollo.
+ */
+export function zplSeparadorCorrelativo(
+  lineasPorColumna: Array<[string, string]>,
+  perfilId?: PerfilZpl['id']
+): string {
+  const perfil = PERFILES_ZPL[perfilId ?? PERFIL_ZPL_DEFECTO]
+  const columnas = perfil.columnas
+  const anchoPagina = Math.min(
+    perfil.anchoCabezalDots,
+    perfil.pasoColumnaDots * (columnas - 1) + perfil.etiquetaDots.ancho
+  )
+  const despl = perfil.desplazamiento
+  const abajo = Math.max(-120, Math.min(120, Math.round(despl.abajoDots)))
+  const derecha = Math.max(0, Math.round(despl.derechaDots))
+  const y0 = perfil.origenPapelDots?.y ?? 0
+  const limpiar = (t: string) => t.replace(/[\^~]/g, '')
+
+  let cuerpo = ''
+  for (let col = 0; col < columnas; col++) {
+    const [l1, l2] = lineasPorColumna[col] ?? lineasPorColumna[0] ?? ['', '']
+    const x = col * perfil.pasoColumnaDots + 30
+    cuerpo +=
+      `^FO${x},${y0 + 45}^A0N,34,34^FD${limpiar(l1)}^FS` +
+      `^FO${x},${y0 + 105}^A0N,28,28^FD${limpiar(l2)}^FS`
+  }
+  return (
+    '^XA^CI28' +
+    `^PW${anchoPagina}` +
+    `^LL${perfil.etiquetaDots.alto}` +
+    `^LH${derecha},0` +
+    `^LT${abajo}` +
+    cuerpo +
+    '^XZ'
+  )
 }

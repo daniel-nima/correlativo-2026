@@ -123,14 +123,46 @@ export function intersectarRangos(a: RangoNumerico[], b: RangoNumerico[]): Rango
   return res
 }
 
+/**
+ * Marca (en `nota`) de un registro del historial que NO es una impresión sino
+ * un reporte de etiquetas que no salieron de la impresora (bloque perdido en
+ * Zebra Cloud, se acabó el rollo/ribbon, etc.). Ese rango deja de contar como
+ * impreso hasta que se vuelva a imprimir.
+ */
+export const NOTA_NO_IMPRESA = 'NO_IMPRESA'
+
+export function esRegistroNoImpreso(h: Pick<RegistroTandaCorrelativo, 'nota'>): boolean {
+  return typeof h.nota === 'string' && h.nota.startsWith(NOTA_NO_IMPRESA)
+}
+
+/**
+ * Rangos realmente impresos. Se recorre el historial en orden cronológico:
+ * cada tanda suma su rango y cada reporte "no impresa" lo resta, de modo que
+ * una reimpresión posterior al reporte vuelve a contar como impresa.
+ */
 export function rangosImpresosDesdeHistorial(
   historial: RegistroTandaCorrelativo[]
 ): RangoNumerico[] {
-  return fusionarRangos(
-    historial
-      .filter((h) => h.desde >= 1 && h.hasta >= h.desde)
-      .map((h) => ({ desde: h.desde, hasta: h.hasta }))
+  const validos = historial.filter((h) => h.desde >= 1 && h.hasta >= h.desde)
+  if (!validos.some(esRegistroNoImpreso)) {
+    return fusionarRangos(validos.map((h) => ({ desde: h.desde, hasta: h.hasta })))
+  }
+
+  const cronologico = [...validos].sort(
+    (a, b) => new Date(a.fechaIso).getTime() - new Date(b.fechaIso).getTime()
   )
+  let actual: RangoNumerico[] = []
+  let pendientes: RangoNumerico[] = []
+  for (const h of cronologico) {
+    const r = { desde: h.desde, hasta: h.hasta }
+    if (esRegistroNoImpreso(h)) {
+      actual = restarRangos(fusionarRangos([...actual, ...pendientes]), [r])
+      pendientes = []
+    } else {
+      pendientes.push(r)
+    }
+  }
+  return fusionarRangos([...actual, ...pendientes])
 }
 
 /**

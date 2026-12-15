@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { crearClienteSupabaseServidor } from '@/lib/supabase/server'
+import { leerTodasLasFilas } from '@/lib/supabase/leer-todo'
 import { formatearNumeroCorrelativo } from '@/lib/render/zpl-correlativo'
 import {
   intersectarRangos,
@@ -58,20 +59,26 @@ function mapIncidencia(f: FilaIncidenciaDb): IncidenciaCargo {
 
 async function listarCargosSupabase(supabase: SupabaseClient): Promise<CargoCorrelativo[]> {
   const [resCargos, resInc] = await Promise.all([
-    supabase
-      .from('correlativo_cargos')
-      .select(
-        'id, numero_cargo, secuencia, persona_id, persona_nombre, persona_dni, persona_area, desde, hasta, cantidad, digitos, prefijo, desde_formateado, hasta_formateado, observaciones, entregado_por_email, estado, created_at'
-      )
-      .order('created_at', { ascending: false })
-      .limit(300)
-      .returns<FilaCargoDb[]>(),
-    supabase
-      .from('correlativo_incidencias')
-      .select('id, cargo_id, tipo, desde, hasta, cantidad, motivo, registrado_por_email, created_at')
-      .order('created_at', { ascending: false })
-      .limit(500)
-      .returns<FilaIncidenciaDb[]>(),
+    leerTodasLasFilas<FilaCargoDb>((d, h) =>
+      supabase
+        .from('correlativo_cargos')
+        .select(
+          'id, numero_cargo, secuencia, persona_id, persona_nombre, persona_dni, persona_area, desde, hasta, cantidad, digitos, prefijo, desde_formateado, hasta_formateado, observaciones, entregado_por_email, estado, created_at'
+        )
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(d, h)
+        .returns<FilaCargoDb[]>()
+    ),
+    leerTodasLasFilas<FilaIncidenciaDb>((d, h) =>
+      supabase
+        .from('correlativo_incidencias')
+        .select('id, cargo_id, tipo, desde, hasta, cantidad, motivo, registrado_por_email, created_at')
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(d, h)
+        .returns<FilaIncidenciaDb[]>()
+    ),
   ])
 
   if (resCargos.error) {
