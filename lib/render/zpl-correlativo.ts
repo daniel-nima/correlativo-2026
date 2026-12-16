@@ -374,6 +374,13 @@ const REGISTRO_BASE_1_A_1000: RegistroTandaCorrelativo = {
  */
 export const MAX_HISTORIAL_LOCAL = 20000
 
+/**
+ * Corre TODA la etiqueta del correlativo hacia la izquierda en la ZT411, en dots
+ * (203 dpi: 8 dots = 1 mm). 16 dots = 2 mm, pedido el 16/12/2026 porque las
+ * etiquetas salían descuadradas hacia la derecha.
+ */
+export const CORRER_IZQUIERDA_ZT411_DOTS = 16
+
 export const ESTADO_MEMORIA_INICIAL: EstadoMemoriaCorrelativo = {
   ultimoImpreso: CORRELATIVO_BASE_IMPRESO,
   digitos: 6,
@@ -884,6 +891,19 @@ export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
   const pr = `^PR${velocidad},${velocidad},${velocidad}`
   const md = '^MD0'
 
+  // Corrimiento físico a la izquierda (ZT411). ^LH no admite negativos, así que se
+  // resta al origen de cada campo, sin dejar ningún campo en x < 0.
+  const minX = Math.min(
+    cajas.cabecera.x,
+    cajas.sello.x,
+    cajas.correlativo.x,
+    cajas.barcode.x,
+    cajas.lateralAnio.x,
+    cajas.lateralTitulo.x
+  )
+  const corrimientoIzq =
+    perfil.id === 'zt411' ? Math.max(0, Math.min(CORRER_IZQUIERDA_ZT411_DOTS, minX)) : 0
+
   const cacheGfa = new Map<string, string | null>()
   const paginas: string[] = []
   for (let i = 0; i < opciones.codigos.length; i += columnas) {
@@ -892,7 +912,7 @@ export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
       .map((cod, col) =>
         etiquetaCorrelativoZpl(
           cod,
-          col * perfil.pasoColumnaDots,
+          col * perfil.pasoColumnaDots - corrimientoIzq,
           cajas,
           tituloLat,
           anioLat,
