@@ -78,8 +78,28 @@ function CabeceraCorrelativo({
   )
 }
 
+const CLAVE_IMPRESORA = 'etiquetas-uni:correlativo:impresora-v1'
+
 export default function Home() {
   const [perfilZplId, setPerfilZplId] = useState<PerfilZpl['id']>(PERFIL_ZPL_DEFECTO)
+
+  // Recordar en esta PC la última impresora elegida
+  useEffect(() => {
+    try {
+      const guardado = localStorage.getItem(CLAVE_IMPRESORA)
+      if (guardado === 'zt411' || guardado === 'zd230') setPerfilZplId(guardado)
+    } catch {
+      // ignorar
+    }
+  }, [])
+  const cambiarPerfil = (id: PerfilZpl['id']) => {
+    setPerfilZplId(id)
+    try {
+      localStorage.setItem(CLAVE_IMPRESORA, id)
+    } catch {
+      // ignorar
+    }
+  }
   const [usuarioEmail, setUsuarioEmail] = useState<string | null>(null)
   const [cargandoSesion, setCargandoSesion] = useState(true)
   const [cerrandoSesion, setCerrandoSesion] = useState(false)
@@ -149,7 +169,7 @@ export default function Home() {
         />
         <ApartadoCorrelativo
           perfilId={perfilZplId}
-          onCambiarPerfil={setPerfilZplId}
+          onCambiarPerfil={cambiarPerfil}
           usuarioEmail={usuarioEmail}
         />
       </div>

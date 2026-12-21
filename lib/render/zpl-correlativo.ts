@@ -860,10 +860,33 @@ export type OpcionesLoteCorrelativo = {
   oscuridad?: number
 }
 
+/**
+ * Pasa las cajas del diseño a coordenadas del papel restando `origenPapelDots`
+ * (ZD230: etiqueta de 5 × 2.5 cm, más chica que el lienzo del diseño).
+ */
+export function cajasSobrePapel(cajas: CajasCorrelativo, perfil: PerfilZpl): CajasCorrelativo {
+  const dx = perfil.origenPapelDots?.x ?? 0
+  const dy = perfil.origenPapelDots?.y ?? 0
+  const mover = <T extends { x: number; y: number }>(c: T): T => ({
+    ...c,
+    x: Math.max(0, c.x - dx),
+    y: Math.max(0, c.y - dy),
+  })
+  return {
+    cabecera: mover(cajas.cabecera),
+    sello: mover(cajas.sello),
+    correlativo: mover(cajas.correlativo),
+    barcode: mover(cajas.barcode),
+    lateralAnio: mover(cajas.lateralAnio),
+    lateralTitulo: mover(cajas.lateralTitulo),
+  }
+}
+
 /** Genera el ZPL paginado (1 o 2 columnas según perfil) para toda la tanda de correlativos. */
 export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
   const perfil = PERFILES_ZPL[opciones.perfilId ?? PERFIL_ZPL_DEFECTO]
-  const cajas = opciones.cajas ?? cajasCorrelativoEfectivas(leerPosicionesCorrelativo())
+  const cajasDiseno = opciones.cajas ?? cajasCorrelativoEfectivas(leerPosicionesCorrelativo())
+  const cajas = perfil.id === 'zd230' ? cajasSobrePapel(cajasDiseno, perfil) : cajasDiseno
   const estilo = opciones.estilo ?? leerEstiloCorrelativo()
   const columnas = perfil.columnas
   const despl = perfil.desplazamiento

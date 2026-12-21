@@ -102,19 +102,18 @@ export const PERFILES_ZPL: Record<PerfilZpl['id'], PerfilZpl> = {
     nombre: 'Zebra ZD230 (USB, 1 columna)',
     conexion: 'usb',
     columnas: 1,
-    // Rollo real de la ZD230 MEDIDO por el usuario: 5.5 × 3.0 cm = 440 × 240 dots
-    // (203 dpi). Es más grande que la etiqueta de la ZT411 (420 × 199). El diseño
-    // de contenido (CAJAS) sigue siendo el mismo por ahora; queda algo de espacio
-    // libre a la derecha/abajo hasta confirmar las posiciones en papel.
-    etiquetaDots: { ancho: 440, alto: 240 },
-    origenPapelDots: { x: -8, y: -8 },
-    pasoColumnaDots: 440, // 1 sola columna: el paso es igual al ancho
+    // Rollo actual: 5.0 × 2.5 cm = 400 × 200 dots (203 dpi), indicado por el usuario
+    // el 21/12/2026. El sensor midió 216 dots de paso (etiqueta + separación).
+    // Antes se usaba uno de 5.5 × 3.0 cm (440 × 240).
+    etiquetaDots: { ancho: 400, alto: 200 },
+    // El diseño aprobado ocupa x = 23..396, y = 45..186. Con el papel empezando en
+    // (10, 15) queda centrado; al imprimir se resta este origen a cada campo
+    // (ver zplLoteCorrelativo), así la vista previa coincide con el papel.
+    origenPapelDots: { x: 10, y: 15 },
+    pasoColumnaDots: 400, // 1 sola columna: el paso es igual al ancho
     anchoCabezalDots: ANCHO_CABEZAL_DOTS,
     cajas: CAJAS,
-    // +8 dots (1mm) a la derecha y abajo, ajuste medido por el usuario en papel.
-    // Acá SÍ funciona (a diferencia de la ZT411): la etiqueta 440×240 tiene holgura
-    // de sobra frente al contenido de 420×199, así que ^LH no recorta nada.
-    desplazamiento: { derechaDots: 8, abajoDots: 8 },
+    desplazamiento: { derechaDots: 0, abajoDots: 0 },
     // Calidad de la ZD230, ya medida vía Browser Print (getvar): venía a oscuridad
     // 30 (el MÁXIMO) pero a 6 IPS, demasiado rápido → el sello y la «Ord. Compra»
     // salían pálidos, igual que la ZT411 antes de calibrarla. Se baja a 2 IPS para
@@ -122,8 +121,8 @@ export const PERFILES_ZPL: Record<PerfilZpl['id'], PerfilZpl> = {
     // valor de fábrica leído), así que no hay nada que restaurar; y es USB de una
     // sola PC, no la compartida de red, por eso no lleva oscuridadOriginalRestaurar.
     calidad: { oscuridad: 30, velocidadIps: 2 },
-    // Confirmada en papel el 2026-07-24: tamaño 440×240, contenido +8/+8, e
-    // intensidad OK a 2 IPS. Impresa vía Browser Print por USB (scripts/zd230-*).
+    // Intensidad confirmada en papel el 2026-07-24 (2 IPS, por USB) y tamaño
+    // 400×200 confirmado en papel por el usuario el 2026-12-21.
     calibrada: true,
     coincideDispositivo: (nombre, conexion) =>
       /zd230|zd2\d\d/i.test(nombre) || conexion.toLowerCase() === 'usb',

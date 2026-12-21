@@ -12,9 +12,10 @@ import { PERFILES_ZPL, type PerfilZpl } from '@/lib/config/perfiles'
 type Props = {
   valor: PerfilZpl['id']
   onCambiar: (id: PerfilZpl['id']) => void
+  deshabilitado?: boolean
 }
 
-export default function SelectorImpresora({ valor, onCambiar }: Props) {
+export default function SelectorImpresora({ valor, onCambiar, deshabilitado }: Props) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <label htmlFor="perfil" className="text-sm font-medium text-gray-900">
@@ -23,6 +24,7 @@ export default function SelectorImpresora({ valor, onCambiar }: Props) {
       <select
         id="perfil"
         value={valor}
+        disabled={deshabilitado}
         onChange={(e) => onCambiar(e.target.value as PerfilZpl['id'])}
         className="rounded border border-gray-300 bg-white px-2 py-1 text-sm"
       >

@@ -108,7 +108,11 @@ export function ZebraProvider({ children }: { children: React.ReactNode }) {
           // pero sus campos semánticos son los que determinan si algo cambió.
           if (
             prev.estado === 'conectada' &&
-            prev.nombreImpresora === nuevoNombre
+            prev.nombreImpresora === nuevoNombre &&
+            prev.agente?.hay === true &&
+            prev.agente.base === r.base &&
+            // Si se conectó o quitó una impresora (p. ej. la ZD230 por USB) hay que actualizar
+            prev.agente.impresoras.map((i) => i.uid).join() === r.impresoras.map((i) => i.uid).join()
           ) {
             return prev
           }

@@ -943,7 +943,16 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     setConectando(true)
     setMensajeImp('')
     try {
-      await intentarConectar()
+      const r = await intentarConectar()
+      if (!r.hay) {
+        setEstadoImp('error')
+        setMensajeImp(
+          r.motivo +
+            (r.puedeSerCertificado
+              ? ' Abre https://localhost:9101/ssl_support en otra pestaña, acepta el certificado y vuelve a pulsar «Conectar Zebra».'
+              : '')
+        )
+      }
     } finally {
       setConectando(false)
     }
@@ -1002,6 +1011,14 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
       if (!disp) {
         setEstadoImp('error')
         setMensajeImp('No se encontró ninguna impresora Zebra.')
+        return false
+      }
+      // No mandar nunca a la ZT411 de red un trabajo preparado para la ZD230.
+      if (perfilId === 'zd230' && perfilParaDispositivo(disp.name, disp.connection) !== 'zd230') {
+        setEstadoImp('error')
+        setMensajeImp(
+          'No se encontró la Zebra ZD230 por USB. Revisa que esté encendida y conectada a esta PC, y pulsa F5.'
+        )
         return false
       }
       destinoNombre = disp.name
@@ -1188,10 +1205,12 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
       const t = tramos[i]
       if (!t) continue
       const separador = zplSeparadorCorrelativo(
-        [
-          [`TRAMO ${i + 1}/${tramos.length}`, `${fmt(t.desde)} a ${fmt(t.hasta)}`],
-          [`Va entre ${fmt(t.desde - 1)}`, `y ${fmt(t.hasta + 1)}`],
-        ],
+        perfil.columnas === 1
+          ? [[`${fmt(t.desde)} a ${fmt(t.hasta)}`, `Va entre ${fmt(t.desde - 1)} y ${fmt(t.hasta + 1)}`]]
+          : [
+              [`TRAMO ${i + 1}/${tramos.length}`, `${fmt(t.desde)} a ${fmt(t.hasta)}`],
+              [`Va entre ${fmt(t.desde - 1)}`, `y ${fmt(t.hasta + 1)}`],
+            ],
         perfilId
       )
       const codigos = generarListaCorrelativos(t.desde, t.hasta, digitos, prefijo, ordenImpresion)
@@ -1614,6 +1633,15 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
 
           {/* Derecha: Botones directos de impresión */}
           <div className="flex flex-wrap items-center gap-2">
+            <SelectorImpresora
+              valor={perfilId}
+              onCambiar={(id) => {
+                onCambiarPerfil(id)
+                // La ZD230 va por USB: buscarla ya (con Zebra Cloud activo no se sondea sola)
+                if (id === 'zd230') void conectarImpresora()
+              }}
+              deshabilitado={estadoImp === 'imprimiendo'}
+            />
             {usarCloudDirecto && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
@@ -1667,9 +1695,6 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
         {mostrarOpcionesImp && (
           <div className="mt-3 pt-3 border-t border-outline-variant flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="w-64">
-                <SelectorImpresora valor={perfilId} onCambiar={onCambiarPerfil} />
-              </div>
               {perfilId === 'zt411' && (
                 <>
                   <label className="flex items-center gap-1.5 font-semibold text-on-surface-variant">
