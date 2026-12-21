@@ -2,7 +2,13 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useZebraCtx } from '@/lib/contexts/ZebraContext'
-import { enviarZpl, desatorarImpresora, type DispositivoZebra } from '@/lib/impresion/browser-print'
+import {
+  enviarZpl,
+  escribirZplUsb,
+  esperarImpresoraLista,
+  desatorarImpresora,
+  type DispositivoZebra,
+} from '@/lib/impresion/browser-print'
 import { consultarZebraCloud, enviarZplCloud, type EstadoZebraCloud } from '@/lib/impresion/zebra-cloud'
 import {
   obtenerEstadoGlobal,
@@ -69,6 +75,12 @@ import {
 
 /** Etiquetas por envío. Si Zebra Cloud pierde un envío, se pierden como mucho estas. */
 const ETIQUETAS_POR_BLOQUE = 100
+/**
+ * Por USB (ZD230) se manda de a pocas y se pregunta a la impresora antes de cada
+ * envío: si se acaba el rollo quedan pocas en su memoria y se sabe dónde quedó.
+ */
+const ETIQUETAS_POR_BLOQUE_USB = 10
+const MAX_EN_COLA_USB = 4
 const CLAVE_ULTIMA_TANDA = 'etiquetas-uni:correlativo:ultima-tanda-v1'
 
 /** Resumen de la última tanda enviada, para continuar o reportar faltantes. */
@@ -1024,6 +1036,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
       destinoNombre = disp.name
     }
     const baseAgente = agenteCtx?.hay ? agenteCtx.base : ''
+    const porUsb = perfilId === 'zd230'
 
     const armarZpl = (codigos: string[]) =>
       zplLoteCorrelativo({
@@ -1043,9 +1056,20 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
       if (usarCloudDirecto) {
         const res = await enviarZplCloud(zpl)
         if (res.sn) destinoNombre = `Zebra Cloud ZT411 (${res.sn})`
+      } else if (disp && porUsb) {
+        await escribirZplUsb(baseAgente, disp, zpl)
       } else if (disp) {
         await enviarZpl(baseAgente, disp, zpl)
       }
+    }
+    /** ZD230: esperar a que tenga papel y casi nada en cola. false = detener. */
+    const esperarUsb = async (maxEnCola: number, texto: string): Promise<boolean> => {
+      if (!porUsb || !disp) return true
+      return esperarImpresoraLista(baseAgente, disp, maxEnCola, {
+        detener: () => detenerTandaRef.current,
+        avisar: (problema) =>
+          setMensajeImp(problema ? `⚠️ ${problema}. La impresión sigue sola después. ${texto}` : texto),
+      })
     }
 
     // Ceder un frame al navegador para mostrar el estado antes de rasterizar
@@ -1056,6 +1080,13 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
 
     if (esPrueba) {
       try {
+        detenerTandaRef.current = false
+        setTandaEnCurso(porUsb)
+        if (!(await esperarUsb(0, 'Esperando a la impresora…'))) {
+          setEstadoImp('listo')
+          setMensajeImp('Prueba cancelada.')
+          return false
+        }
         await enviar(armarZpl(codigosAImprimir))
         setEstadoImp('enviado')
         setMensajeImp(
@@ -1064,6 +1095,8 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
       } catch (e) {
         setEstadoImp('error')
         setMensajeImp((e as Error).message)
+      } finally {
+        setTandaEnCurso(false)
       }
       return true
     }
@@ -1076,7 +1109,12 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     const fmt = (n: number) => formatearNumeroCorrelativo(n, digitos, prefijo)
     const txtRango = (r: RangoNumerico) =>
       orden === 'descendente' ? `${fmt(r.hasta)} → ${fmt(r.desde)}` : `${fmt(r.desde)} → ${fmt(r.hasta)}`
-    const bloques = partirEnBloques(rDesde, rHasta, orden, ETIQUETAS_POR_BLOQUE)
+    const bloques = partirEnBloques(
+      rDesde,
+      rHasta,
+      orden,
+      porUsb ? ETIQUETAS_POR_BLOQUE_USB : ETIQUETAS_POR_BLOQUE
+    )
 
     // Tiempo aproximado que la impresora tarda en sacar un bloque. Con Zebra Cloud
     // se espera eso antes de mandar el siguiente, para no amontonar trabajos en la
@@ -1092,7 +1130,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     try {
       if (zplSeparador) {
         setMensajeImp(`Enviando separador del tramo ${txtRango({ desde: rDesde, hasta: rHasta })}…`)
-        await enviar(zplSeparador)
+        if (await esperarUsb(MAX_EN_COLA_USB, 'Esperando a la impresora…')) await enviar(zplSeparador)
       }
       for (let i = 0; i < bloques.length; i++) {
         if (detenerTandaRef.current) break
@@ -1103,6 +1141,8 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
           `Enviando bloque ${i + 1} de ${bloques.length} (${txtRango(b)})… ${yaEnviadas} de ${total} enviadas.`
         )
         const codigos = generarListaCorrelativos(b.desde, b.hasta, digitos, prefijo, orden)
+        const lista = await esperarUsb(MAX_EN_COLA_USB, `Imprimiendo… ${yaEnviadas} de ${total} enviadas.`)
+        if (!lista) break
         await enviar(armarZpl(codigos))
         enviados.push(b)
 
@@ -1120,6 +1160,10 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
             await new Promise((r) => setTimeout(r, 500))
           }
         }
+      }
+      // No dar por terminada la tanda hasta que la ZD230 vacíe su cola.
+      if (enviados.length === bloques.length) {
+        await esperarUsb(0, `Terminando las últimas etiquetas… ${total} de ${total} enviadas.`)
       }
     } catch (e) {
       fallo = e as Error
@@ -1254,6 +1298,41 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     )
   }
 
+  /**
+   * "Me quedé en n": cuadra el registro con lo que salió de verdad y deja
+   * `resto` listo para «Continuar». Si la tanda se había cortado, parte de lo
+   * pendiente pudo salir igual (estaba en la memoria de la impresora).
+   */
+  const marcarCorte = (n: number, resto: RangoNumerico) => {
+    const pend = ultimaTanda?.pendiente
+    if (!ultimaTanda || !pend) {
+      reportarNoImpresas(resto.desde, resto.hasta)
+      return
+    }
+    const fmt = (x: number) => formatearNumeroCorrelativo(x, digitos, prefijo)
+    const ok = window.confirm(
+      `La última que salió bien fue la ${fmt(n)}.\n\nQuedarán por imprimir ${resto.hasta - resto.desde + 1} etiqueta(s): ${fmt(resto.desde)} – ${fmt(resto.hasta)}. ¿Correcto?`
+    )
+    if (!ok) return
+    for (const r of restarRangos([pend], [resto])) {
+      registrarTandaEnMemoria(r.desde, r.hasta, 'Registro manual (salió antes del corte)', true)
+    }
+    for (const r of restarRangos([resto], [pend])) {
+      registrarTandaEnMemoria(
+        r.desde,
+        r.hasta,
+        'Reporte: no salieron de la impresora',
+        false,
+        `${NOTA_NO_IMPRESA}: reportadas como no impresas`
+      )
+    }
+    guardarUltimaTanda({ ...ultimaTanda, pendiente: resto })
+    setReporteModo(null)
+    setReporteUltimaBien('')
+    setEstadoImp('listo')
+    setMensajeImp(`Listo. Pulsa «Continuar» para seguir desde ${fmt(resto.desde)} – ${fmt(resto.hasta)}.`)
+  }
+
   /** Tramos reportados como "no salieron" que todavía no se reimprimieron. */
   const porReimprimir = useMemo(() => {
     const reportados = memoria.historial
@@ -1289,12 +1368,12 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
 
   const calibrarSensorZt411 = async () => {
     const ok = window.confirm(
-      '¿Enviar calibración física de sensor (~JC) a la Zebra ZT411?\n\n' +
+      `¿Enviar calibración física de sensor (~JC) a la Zebra ${perfilId === 'zd230' ? 'ZD230' : 'ZT411'}?\n\n` +
         'La impresora avanzará 2 o 3 etiquetas en blanco para medir el nuevo rollo y alinear el corte.'
     )
     if (!ok) return
     setCalibrandoSensor(true)
-    setMensajeImp('Enviando calibración de sensor (~JC) a la ZT411…')
+    setMensajeImp('Enviando calibración de sensor (~JC)…')
     try {
       if (usarCloudDirecto) {
         await enviarZplCloud('~JC')
@@ -1304,7 +1383,12 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
           agenteCtx.porDefecto ??
           agenteCtx.impresoras[0]
         if (!disp) throw new Error('No se encontró impresora Zebra conectada.')
-        await enviarZpl(agenteCtx.base, disp, '~JC')
+        if (perfilId === 'zd230') {
+          if (disp.connection !== 'usb') throw new Error('No se encontró la ZD230 por USB.')
+          await escribirZplUsb(agenteCtx.base, disp, '~JC')
+        } else {
+          await enviarZpl(agenteCtx.base, disp, '~JC')
+        }
       } else {
         throw new Error('La impresora no está conectada.')
       }
@@ -1372,8 +1456,11 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     setDesatorando(true)
     try {
       if (agenteCtx?.hay) {
-        const zt411 = agenteCtx.impresoras.find((i) => i.connection === 'network')
-        await desatorarImpresora(agenteCtx.base, zt411)
+        // Limpiar solo la impresora elegida: la ZT411 es compartida.
+        const conexion = perfilId === 'zd230' ? 'usb' : 'network'
+        const disp = agenteCtx.impresoras.find((i) => i.connection === conexion)
+        if (perfilId === 'zd230' && !disp) throw new Error('ZD230 no encontrada')
+        await desatorarImpresora(agenteCtx.base, disp)
         setEstadoImp('listo')
         setMensajeImp('✓ Cola Zebra limpiada.')
       }
@@ -1770,7 +1857,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                 Importar registro
                 <input type="file" accept=".json" onChange={importarRespaldoMemoria} className="hidden" />
               </label>
-              {perfilId === 'zt411' && (
+              {(
                 <button
                   type="button"
                   onClick={() => void calibrarSensorZt411()}
@@ -1951,7 +2038,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                       window.alert('Esa fue la última etiqueta de la tanda: no falta nada.')
                       return
                     }
-                    reportarNoImpresas(r.desde, r.hasta)
+                    marcarCorte(n, r)
                   }}
                   className="rounded-lg bg-amber-800 px-3 py-1.5 font-bold text-white hover:bg-amber-900"
                 >

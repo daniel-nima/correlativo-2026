@@ -298,6 +298,136 @@ export async function calibrarImpresora(
   return true
 }
 
+// ── Impresión por USB controlada (ZD230) ─────────────────────────────────────
+
+/** Lo que dice la impresora con ~HS (no imprime ni avanza papel). */
+export type EstadoFisicoZebra = {
+  sinPapel: boolean
+  enPausa: boolean
+  tapaAbierta: boolean
+  sinRibbon: boolean
+  /** Etiquetas recibidas que todavía no empezó a imprimir. */
+  enCola: number
+}
+
+/** Interpreta la respuesta de ~HS; null si llegó vacía o incompleta. */
+export function interpretarEstadoHs(texto: string): EstadoFisicoZebra | null {
+  const lineas = texto
+    .replace(/[\x02\x03]/g, '')
+    .split(/[\r\n]+/)
+    .map((l) => l.trim().split(','))
+  // Línea 1: 12 campos; línea 2: 11 campos. Se toma la respuesta más reciente.
+  let i = -1
+  for (let k = 0; k + 1 < lineas.length; k++) {
+    if (lineas[k]?.length === 12 && lineas[k + 1]?.length === 11) i = k
+  }
+  const l1 = lineas[i]
+  const l2 = lineas[i + 1]
+  if (i < 0 || !l1 || !l2) return null
+  const enCola = Number(l1[4])
+  if (!Number.isFinite(enCola)) return null
+  return {
+    sinPapel: l1[1] === '1',
+    enPausa: l1[2] === '1',
+    tapaAbierta: l2[2] === '1',
+    sinRibbon: l2[3] === '1',
+    enCola,
+  }
+}
+
+const MENSAJE_TRABADA =
+  'La impresora no responde. Apágala, espera 5 segundos, enciéndela con el rollo bien puesto y vuelve a intentar.'
+
+async function escribirUna(base: string, dispositivo: DispositivoZebra, data: string, ms: number) {
+  let r: Response
+  try {
+    r = await pedir(
+      `${base}/write`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device: dispositivo, data }),
+      },
+      ms
+    )
+  } catch {
+    throw new ErrorBrowserPrint(MENSAJE_TRABADA)
+  }
+  if (!r.ok) throw new ErrorBrowserPrint(mensajeDeError(r.status, await r.text()))
+}
+
+export async function leerEstadoFisico(
+  base: string,
+  dispositivo: DispositivoZebra
+): Promise<EstadoFisicoZebra> {
+  for (let intento = 0; intento < 3; intento++) {
+    await escribirUna(base, dispositivo, '~HS', 10000)
+    let acumulado = ''
+    for (let k = 0; k < 4; k++) {
+      await new Promise((ok) => setTimeout(ok, 200))
+      try {
+        const r = await pedir(
+          `${base}/read`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ device: dispositivo }),
+          },
+          5000
+        )
+        if (r.ok) acumulado += await r.text()
+      } catch {
+        break
+      }
+      const estado = interpretarEstadoHs(acumulado)
+      if (estado) return estado
+    }
+  }
+  throw new ErrorBrowserPrint(MENSAJE_TRABADA)
+}
+
+/**
+ * Espera a que la impresora esté lista y con como mucho `maxEnCola` etiquetas
+ * por imprimir. Si falta papel/ribbon, avisa y sigue esperando a que lo cambien.
+ * Devuelve false si el usuario pidió detener.
+ */
+export async function esperarImpresoraLista(
+  base: string,
+  dispositivo: DispositivoZebra,
+  maxEnCola: number,
+  opciones: { detener: () => boolean; avisar: (problema: string | null) => void }
+): Promise<boolean> {
+  for (;;) {
+    if (opciones.detener()) return false
+    const e = await leerEstadoFisico(base, dispositivo)
+    const problema = e.sinPapel
+      ? 'Se acabó el papel. Cambia el rollo, cierra la tapa y pulsa el botón de la impresora'
+      : e.tapaAbierta
+        ? 'La tapa está abierta. Ciérrala'
+        : e.sinRibbon
+          ? 'Se acabó el ribbon. Cámbialo'
+          : e.enPausa
+            ? 'La impresora está en pausa. Pulsa su botón para reanudar'
+            : null
+    if (!problema && e.enCola <= maxEnCola) return true
+    opciones.avisar(problema)
+    await new Promise((ok) => setTimeout(ok, problema ? 1500 : 400))
+  }
+}
+
+/**
+ * Escribe ZPL por USB SIN el pre-vuelo ^XA^XZ de enviarZpl (en la ZD230 ese
+ * formato vacío puede sacar una etiqueta en blanco) y sin reintentos, que
+ * podrían duplicar etiquetas.
+ */
+export async function escribirZplUsb(
+  base: string,
+  dispositivo: DispositivoZebra,
+  zpl: string
+): Promise<void> {
+  await escribirUna(base, dispositivo, zpl, 25000)
+}
+
 /**
  * Desatora la impresora: ~JA cancela todo lo pendiente (incluido un formato a
  * medio recibir que deja la Zebra en «RECIBIENDO DATA») y ~PS la despausa.
