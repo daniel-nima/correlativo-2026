@@ -376,10 +376,10 @@ export const MAX_HISTORIAL_LOCAL = 20000
 
 /**
  * Corre TODA la etiqueta del correlativo hacia la izquierda en la ZT411, en dots
- * (203 dpi: 8 dots = 1 mm). 16 dots = 2 mm, pedido el 16/12/2026 porque las
- * etiquetas salían descuadradas hacia la derecha.
+ * (203 dpi: 8 dots = 1 mm). El 16/12/2026 se corrió 2 mm (16) a la izquierda;
+ * el 22/12/2026 se pidió volver 1 mm a la derecha → queda 1 mm (8).
  */
-export const CORRER_IZQUIERDA_ZT411_DOTS = 16
+export const CORRER_IZQUIERDA_ZT411_DOTS = 8
 
 export const ESTADO_MEMORIA_INICIAL: EstadoMemoriaCorrelativo = {
   ultimoImpreso: CORRELATIVO_BASE_IMPRESO,
