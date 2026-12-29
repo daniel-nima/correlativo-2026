@@ -1452,21 +1452,64 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
     e.target.value = ''
   }
 
+  /**
+   * Cancela la impresión de verdad: 1) deja de mandar bloques (si no, la tanda
+   * sigue enviando uno nuevo cada pocos segundos) y 2) borra lo que la impresora
+   * tiene en memoria (~JA). Antes, con Zebra Cloud, este botón no hacía nada.
+   */
   const desatorarCola = async () => {
+    const ok = window.confirm(
+      '¿Cancelar la impresión?\n\n' +
+        '• Se deja de enviar etiquetas.\n' +
+        '• Se borra lo que la impresora tiene en memoria.' +
+        (perfilId === 'zt411'
+          ? '\n\nLa ZT411 es compartida: también se cancela lo que otras personas tengan esperando en ella.'
+          : '')
+    )
+    if (!ok) return
+    detenerTandaRef.current = true
     setDesatorando(true)
+    const hechos: string[] = []
+    const errores: string[] = []
     try {
-      if (agenteCtx?.hay) {
-        // Limpiar solo la impresora elegida: la ZT411 es compartida.
-        const conexion = perfilId === 'zd230' ? 'usb' : 'network'
-        const disp = agenteCtx.impresoras.find((i) => i.connection === conexion)
-        if (perfilId === 'zd230' && !disp) throw new Error('ZD230 no encontrada')
-        await desatorarImpresora(agenteCtx.base, disp)
-        setEstadoImp('listo')
-        setMensajeImp('✓ Cola Zebra limpiada.')
+      if (perfilId === 'zd230') {
+        const usb = agenteCtx?.hay ? agenteCtx.impresoras.find((i) => i.connection === 'usb') : undefined
+        if (!agenteCtx?.hay || !usb) throw new Error('No se encontró la ZD230 por USB.')
+        await desatorarImpresora(agenteCtx.base, usb)
+        hechos.push('ZD230')
+      } else {
+        if (usarCloudDirecto) {
+          try {
+            await enviarZplCloud('~JA')
+            hechos.push('Zebra Cloud')
+          } catch (e) {
+            errores.push(`Zebra Cloud: ${(e as Error).message}`)
+          }
+        }
+        if (agenteCtx?.hay) {
+          try {
+            const red = agenteCtx.impresoras.find((i) => i.connection === 'network')
+            await desatorarImpresora(agenteCtx.base, red)
+            hechos.push('red local')
+          } catch (e) {
+            errores.push(`Red local: ${(e as Error).message}`)
+          }
+        }
+        if (hechos.length === 0) {
+          throw new Error(errores.join(' · ') || 'La impresora no está conectada.')
+        }
       }
-    } catch {
+      setEstadoImp('listo')
+      setMensajeImp(
+        `✓ Impresión cancelada (${hechos.join(' y ')}): ya no se envían más etiquetas y se borró la memoria de la impresora. ` +
+          'Si salieron menos de las registradas, usa «Se cortó: me quedé en…» con la última que salió.'
+      )
+    } catch (e) {
       setEstadoImp('error')
-      setMensajeImp('No se pudo limpiar la cola.')
+      setMensajeImp(
+        `No se pudo borrar la memoria de la impresora: ${(e as Error).message} ` +
+          'Ya no se envían más etiquetas; apaga la impresora y vuelve a encenderla para vaciarla.'
+      )
     } finally {
       setDesatorando(false)
     }
@@ -1873,7 +1916,7 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                 disabled={desatorando}
                 className="rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 font-semibold text-red-700 hover:bg-red-100"
               >
-                {desatorando ? 'Limpiando…' : '⚡ Limpiar cola'}
+                {desatorando ? 'Cancelando…' : '✖ Cancelar impresión y vaciar cola'}
               </button>
             </div>
           </div>
@@ -1902,6 +1945,17 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
                   className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800"
                 >
                   ⏹ Detener (se acabó el rollo / ribbon)
+                </button>
+              )}
+              {tandaEnCurso && (
+                <button
+                  type="button"
+                  disabled={desatorando}
+                  onClick={() => void desatorarCola()}
+                  className="rounded-lg border border-red-700 bg-white px-3 py-1.5 text-xs font-bold text-red-800 hover:bg-red-50 disabled:opacity-50"
+                  title="Deja de enviar y además borra lo que la impresora tiene en memoria"
+                >
+                  ✖ Cancelar todo
                 </button>
               )}
             </div>

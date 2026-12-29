@@ -377,9 +377,24 @@ export const MAX_HISTORIAL_LOCAL = 20000
 /**
  * Corre TODA la etiqueta del correlativo hacia la izquierda en la ZT411, en dots
  * (203 dpi: 8 dots = 1 mm). El 16/12/2026 se corrió 2 mm (16) a la izquierda;
- * el 22/12/2026 se pidió volver 1 mm a la derecha → queda 1 mm (8).
+ * el 22/12/2026 se pidió volver 1 mm a la derecha → 1 mm (8); el 29/12/2026,
+ * tras cambiar de rollo, 1.5 mm más a la izquierda → 2.5 mm (20).
  */
-export const CORRER_IZQUIERDA_ZT411_DOTS = 8
+export const CORRER_IZQUIERDA_ZT411_DOTS = 20
+
+/**
+ * Corre TODA la etiqueta del correlativo hacia abajo en la ZT411, en dots
+ * (8 dots = 1 mm). 29/12/2026: 1 mm abajo tras cambiar de rollo. Hay holgura:
+ * el contenido termina en y≈186 y la etiqueta en 229.
+ */
+export const CORRER_ABAJO_ZT411_DOTS = 8
+
+/**
+ * Corrimiento EXTRA a la izquierda solo para la etiqueta de la columna derecha
+ * de la ZT411 (8 dots = 1 mm). 29/12/2026: la izquierda quedó bien y la derecha
+ * salía 1.5 mm corrida a la derecha.
+ */
+export const CORRER_IZQUIERDA_COLUMNA_DERECHA_ZT411_DOTS = 12
 
 export const ESTADO_MEMORIA_INICIAL: EstadoMemoriaCorrelativo = {
   ultimoImpreso: CORRELATIVO_BASE_IMPRESO,
@@ -898,7 +913,10 @@ export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
     perfil.anchoCabezalDots,
     perfil.pasoColumnaDots * (columnas - 1) + perfil.etiquetaDots.ancho
   )
-  const abajo = Math.max(-120, Math.min(120, Math.round(despl.abajoDots)))
+  const abajo = Math.max(
+    -120,
+    Math.min(120, Math.round(despl.abajoDots) + (perfil.id === 'zt411' ? CORRER_ABAJO_ZT411_DOTS : 0))
+  )
   const derecha = Math.max(0, Math.round(despl.derechaDots))
 
   const velocidad = Math.max(
@@ -927,6 +945,8 @@ export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
   const corrimientoIzq =
     perfil.id === 'zt411' ? Math.max(0, Math.min(CORRER_IZQUIERDA_ZT411_DOTS, minX)) : 0
 
+  const corrimientoCol2 = perfil.id === 'zt411' ? CORRER_IZQUIERDA_COLUMNA_DERECHA_ZT411_DOTS : 0
+
   const cacheGfa = new Map<string, string | null>()
   const paginas: string[] = []
   for (let i = 0; i < opciones.codigos.length; i += columnas) {
@@ -935,7 +955,7 @@ export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
       .map((cod, col) =>
         etiquetaCorrelativoZpl(
           cod,
-          col * perfil.pasoColumnaDots - corrimientoIzq,
+          col * perfil.pasoColumnaDots - corrimientoIzq - (col === 1 ? corrimientoCol2 : 0),
           cajas,
           tituloLat,
           anioLat,
