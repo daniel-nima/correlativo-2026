@@ -45,6 +45,12 @@ import {
   zplLoteCorrelativo,
   zplSeparadorCorrelativo,
   MAX_HISTORIAL_LOCAL,
+  AJUSTE_POSICION_DEFECTO,
+  AJUSTE_POSICION_MAX_DOTS,
+  leerAjustePosicion,
+  guardarAjustePosicion,
+  minXCajas,
+  type AjustePosicion,
   type CajasCorrelativo,
   type BloqueCorrelativo,
   type BloqueTextoCorrelativo,
@@ -514,6 +520,28 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
   const [conectando, setConectando] = useState<boolean>(false)
   const [desatorando, setDesatorando] = useState<boolean>(false)
   const [mostrarOpcionesImp, setMostrarOpcionesImp] = useState<boolean>(false)
+  const [mostrarAjuste, setMostrarAjuste] = useState<boolean>(false)
+  const [ajuste, setAjuste] = useState<AjustePosicion>(AJUSTE_POSICION_DEFECTO[perfilId])
+  // Cargar el ajuste guardado en esta PC para la impresora elegida
+  useEffect(() => {
+    setAjuste(leerAjustePosicion(perfilId))
+  }, [perfilId])
+  const moverAjuste = (campo: keyof AjustePosicion, deltaDots: number) => {
+    setAjuste((prev) => {
+      const v = Math.max(
+        -AJUSTE_POSICION_MAX_DOTS,
+        Math.min(AJUSTE_POSICION_MAX_DOTS, prev[campo] + deltaDots)
+      )
+      const nuevo = { ...prev, [campo]: v }
+      guardarAjustePosicion(perfilId, nuevo)
+      return nuevo
+    })
+  }
+  const restablecerAjuste = () => {
+    const d = AJUSTE_POSICION_DEFECTO[perfilId]
+    guardarAjustePosicion(perfilId, d)
+    setAjuste(d)
+  }
   const [velocidadIps, setVelocidadIps] = useState<2 | 3 | 4 | 6>(4)
   const [oscuridadZpl, setOscuridadZpl] = useState<number>(18)
   const [calibrandoSensor, setCalibrandoSensor] = useState<boolean>(false)
@@ -1808,6 +1836,17 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
             )}
 
             <button
+              onClick={() => setMostrarAjuste((v) => !v)}
+              className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                mostrarAjuste
+                  ? 'border-primary bg-primary text-on-primary'
+                  : 'border-outline-variant bg-surface text-on-surface hover:bg-surface-container'
+              }`}
+              title="Mover la etiqueta en el papel (después de cambiar de rollo)"
+            >
+              ✥ Ajustar posición
+            </button>
+            <button
               onClick={() => setMostrarOpcionesImp((v) => !v)}
               className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
                 mostrarOpcionesImp
@@ -1820,6 +1859,21 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
             </button>
           </div>
         </div>
+
+        {/* Panel para mover la etiqueta en el papel (se guarda por impresora en esta PC) */}
+        {mostrarAjuste && (
+          <PanelAjustePosicion
+            ajuste={ajuste}
+            perfilNombre={perfil.nombre}
+            dosColumnas={perfil.columnas > 1}
+            minX={minXCajas(cajas)}
+            base={AJUSTE_POSICION_DEFECTO[perfilId]}
+            onMover={moverAjuste}
+            onRestablecer={restablecerAjuste}
+            onProbar={() => void enviarImpresion(codigosLote.slice(0, perfil.columnas), true)}
+            probando={estadoImp === 'imprimiendo'}
+          />
+        )}
 
         {/* Barra desplegable de opciones de impresora y respaldo */}
         {mostrarOpcionesImp && (
@@ -3145,5 +3199,173 @@ export default function ApartadoCorrelativo({ perfilId, onCambiarPerfil, usuario
         </div>
       )}
     </main>
+  )
+}
+
+/** 8 dots = 1 mm a 203 dpi. Se muestra en cm (como mide el usuario). */
+function cmDeDots(d: number): string {
+  return (Math.abs(d) / 80).toFixed(2).replace(/0$/, '')
+}
+
+const PASOS_AJUSTE = [
+  { dots: 4, texto: '0.05 cm' },
+  { dots: 8, texto: '0.1 cm' },
+  { dots: 40, texto: '0.5 cm' },
+]
+
+function textoHoriz(d: number): string {
+  return d === 0 ? 'sin mover' : `${cmDeDots(d)} cm ${d < 0 ? 'izq.' : 'der.'}`
+}
+function textoVert(d: number): string {
+  return d === 0 ? 'sin mover' : `${cmDeDots(d)} cm ${d < 0 ? 'arriba' : 'abajo'}`
+}
+
+function BloqueAjuste({
+  titulo,
+  horiz,
+  vert,
+  campoH,
+  campoV,
+  paso,
+  onMover,
+  aviso,
+}: {
+  titulo: string
+  horiz: number
+  vert: number
+  campoH: keyof AjustePosicion
+  campoV: keyof AjustePosicion
+  paso: number
+  onMover: (campo: keyof AjustePosicion, deltaDots: number) => void
+  aviso?: string
+}) {
+  const btn =
+    'rounded-lg border border-outline-variant bg-surface px-2.5 py-1.5 text-xs font-bold hover:bg-surface-container active:bg-primary/10'
+  return (
+    <div className="rounded-lg border border-outline-variant bg-surface/60 p-2.5">
+      <p className="mb-2 text-xs font-bold text-on-surface">{titulo}</p>
+      <div className="flex items-center gap-1.5">
+        <button type="button" className={btn} onClick={() => onMover(campoH, -paso)}>◀ Izq.</button>
+        <span className="w-24 text-center font-mono text-[11px] font-bold text-primary">{textoHoriz(horiz)}</span>
+        <button type="button" className={btn} onClick={() => onMover(campoH, paso)}>Der. ▶</button>
+      </div>
+      <div className="mt-1.5 flex items-center gap-1.5">
+        <button type="button" className={btn} onClick={() => onMover(campoV, -paso)}>▲ Arriba</button>
+        <span className="w-24 text-center font-mono text-[11px] font-bold text-primary">{textoVert(vert)}</span>
+        <button type="button" className={btn} onClick={() => onMover(campoV, paso)}>Abajo ▼</button>
+      </div>
+      {aviso && <p className="mt-1.5 text-[11px] font-semibold text-amber-700">{aviso}</p>}
+    </div>
+  )
+}
+
+function PanelAjustePosicion({
+  ajuste,
+  perfilNombre,
+  dosColumnas,
+  minX,
+  base,
+  onMover,
+  onRestablecer,
+  onProbar,
+  probando,
+}: {
+  ajuste: AjustePosicion
+  perfilNombre: string
+  dosColumnas: boolean
+  minX: number
+  /** Posición calibrada: se muestra como «sin mover» y los clics se cuentan desde ahí. */
+  base: AjustePosicion
+  onMover: (campo: keyof AjustePosicion, deltaDots: number) => void
+  onRestablecer: () => void
+  onProbar: () => void
+  probando: boolean
+}) {
+  const [paso, setPaso] = useState<number>(8)
+  const izqTotal = ajuste.derechaDots + (dosColumnas ? ajuste.derechaColIzqDots : 0)
+  const avisoBorde =
+    izqTotal < -minX
+      ? `La etiqueta izquierda ya llegó al borde del cabezal (${cmDeDots(minX)} cm): más a la izquierda no se mueve.`
+      : undefined
+  return (
+    <div className="mt-3 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="font-bold text-on-surface">Ajustar posición — {perfilNombre}</p>
+          <p className="text-on-surface-variant">
+            «Sin mover» es la posición calibrada. Se guarda solo en esta PC y se usa en todas las
+            impresiones siguientes. Mueve, imprime una prueba y repite hasta que quede bien.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-on-surface-variant">Cada clic mueve:</span>
+          {PASOS_AJUSTE.map((p) => (
+            <button
+              key={p.dots}
+              type="button"
+              onClick={() => setPaso(p.dots)}
+              className={`rounded-lg border px-2.5 py-1.5 font-bold ${
+                paso === p.dots
+                  ? 'border-primary bg-primary text-on-primary'
+                  : 'border-outline-variant bg-surface hover:bg-surface-container'
+              }`}
+            >
+              {p.texto}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={onProbar}
+            disabled={probando}
+            className="rounded-lg border-2 border-primary bg-surface px-3 py-1.5 font-bold text-primary hover:bg-primary/10 disabled:opacity-50"
+          >
+            🖨 Imprimir prueba
+          </button>
+          <button
+            type="button"
+            onClick={onRestablecer}
+            className="rounded-lg border border-outline-variant bg-surface px-3 py-1.5 font-semibold hover:bg-surface-container"
+            title="Volver a la posición calibrada original"
+          >
+            ↺ Restablecer
+          </button>
+        </div>
+      </div>
+      <div className={`grid gap-2 ${dosColumnas ? 'md:grid-cols-3' : ''}`}>
+        <BloqueAjuste
+          titulo={dosColumnas ? 'Mover las dos etiquetas' : 'Mover la etiqueta'}
+          horiz={ajuste.derechaDots - base.derechaDots}
+          vert={ajuste.abajoDots - base.abajoDots}
+          campoH="derechaDots"
+          campoV="abajoDots"
+          paso={paso}
+          onMover={onMover}
+          aviso={dosColumnas ? undefined : avisoBorde}
+        />
+        {dosColumnas && (
+          <>
+            <BloqueAjuste
+              titulo="Solo la etiqueta izquierda"
+              horiz={ajuste.derechaColIzqDots - base.derechaColIzqDots}
+              vert={ajuste.abajoColIzqDots - base.abajoColIzqDots}
+              campoH="derechaColIzqDots"
+              campoV="abajoColIzqDots"
+              paso={paso}
+              onMover={onMover}
+              aviso={avisoBorde}
+            />
+            <BloqueAjuste
+              titulo="Solo la etiqueta derecha"
+              horiz={ajuste.derechaColDerDots - base.derechaColDerDots}
+              vert={ajuste.abajoColDerDots - base.abajoColDerDots}
+              campoH="derechaColDerDots"
+              campoV="abajoColDerDots"
+              paso={paso}
+              onMover={onMover}
+            />
+          </>
+        )}
+      </div>
+    </div>
   )
 }

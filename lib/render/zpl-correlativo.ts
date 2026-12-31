@@ -375,26 +375,91 @@ const REGISTRO_BASE_1_A_1000: RegistroTandaCorrelativo = {
 export const MAX_HISTORIAL_LOCAL = 20000
 
 /**
- * Corre TODA la etiqueta del correlativo hacia la izquierda en la ZT411, en dots
- * (203 dpi: 8 dots = 1 mm). El 16/12/2026 se corrió 2 mm (16) a la izquierda;
- * el 22/12/2026 se pidió volver 1 mm a la derecha → 1 mm (8); el 29/12/2026,
- * tras cambiar de rollo, 1.5 mm más a la izquierda → 2.5 mm (20).
+ * Ajuste fino de posición en el papel, por impresora, en dots (203 dpi: 8 dots = 1 mm).
+ * Positivo = derecha / abajo. Se cambia desde el panel «Ajustar posición» y se guarda
+ * en esta PC, para no tener que tocar el código cada vez que se cambia de rollo.
+ * Los campos …ColIzq / …ColDer se suman solo a esa etiqueta (ZT411, 2 columnas).
  */
-export const CORRER_IZQUIERDA_ZT411_DOTS = 20
+export type AjustePosicion = {
+  derechaDots: number
+  abajoDots: number
+  derechaColIzqDots: number
+  abajoColIzqDots: number
+  derechaColDerDots: number
+  abajoColDerDots: number
+}
+
+export const CAMPOS_AJUSTE_POSICION: Array<keyof AjustePosicion> = [
+  'derechaDots',
+  'abajoDots',
+  'derechaColIzqDots',
+  'abajoColIzqDots',
+  'derechaColDerDots',
+  'abajoColDerDots',
+]
 
 /**
- * Corre TODA la etiqueta del correlativo hacia abajo en la ZT411, en dots
- * (8 dots = 1 mm). 29/12/2026: 1 mm abajo tras cambiar de rollo. Hay holgura:
- * el contenido termina en y≈186 y la etiqueta en 229.
+ * Valores de arranque = lo calibrado a mano hasta el 29/12/2026 en la ZT411:
+ * 2.5 mm a la izquierda, 1 mm abajo y la columna derecha 1.5 mm más a la izquierda.
  */
-export const CORRER_ABAJO_ZT411_DOTS = 8
+export const AJUSTE_POSICION_DEFECTO: Record<PerfilZpl['id'], AjustePosicion> = {
+  zt411: {
+    derechaDots: -20,
+    abajoDots: 8,
+    derechaColIzqDots: 0,
+    abajoColIzqDots: 0,
+    derechaColDerDots: -12,
+    abajoColDerDots: 0,
+  },
+  zd230: {
+    derechaDots: 0,
+    abajoDots: 0,
+    derechaColIzqDots: 0,
+    abajoColIzqDots: 0,
+    derechaColDerDots: 0,
+    abajoColDerDots: 0,
+  },
+}
 
-/**
- * Corrimiento EXTRA a la izquierda solo para la etiqueta de la columna derecha
- * de la ZT411 (8 dots = 1 mm). 29/12/2026: la izquierda quedó bien y la derecha
- * salía 1.5 mm corrida a la derecha.
- */
-export const CORRER_IZQUIERDA_COLUMNA_DERECHA_ZT411_DOTS = 12
+/** Tope del ajuste en cada sentido: 1 cm (80 dots). */
+export const AJUSTE_POSICION_MAX_DOTS = 80
+
+const LS_KEY_AJUSTE_POSICION = 'etiquetas-uni:correlativo:ajuste-posicion-v1'
+
+function limitarAjuste(n: unknown): number {
+  const v = typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : 0
+  return Math.max(-AJUSTE_POSICION_MAX_DOTS, Math.min(AJUSTE_POSICION_MAX_DOTS, v))
+}
+
+export function leerAjustePosicion(perfilId: PerfilZpl['id']): AjustePosicion {
+  const defecto = AJUSTE_POSICION_DEFECTO[perfilId] ?? AJUSTE_POSICION_DEFECTO.zd230
+  if (typeof window === 'undefined') return defecto
+  try {
+    const raw = localStorage.getItem(LS_KEY_AJUSTE_POSICION)
+    const todo = raw ? (JSON.parse(raw) as Partial<Record<string, Partial<AjustePosicion>>>) : {}
+    const g = todo[perfilId]
+    if (!g) return defecto
+    const r = { ...defecto }
+    for (const k of CAMPOS_AJUSTE_POSICION) r[k] = limitarAjuste(g[k] ?? defecto[k])
+    return r
+  } catch {
+    return defecto
+  }
+}
+
+export function guardarAjustePosicion(perfilId: PerfilZpl['id'], ajuste: AjustePosicion): void {
+  if (typeof window === 'undefined') return
+  try {
+    const raw = localStorage.getItem(LS_KEY_AJUSTE_POSICION)
+    const todo = raw ? JSON.parse(raw) : {}
+    const r: Partial<AjustePosicion> = {}
+    for (const k of CAMPOS_AJUSTE_POSICION) r[k] = limitarAjuste(ajuste[k])
+    todo[perfilId] = r
+    localStorage.setItem(LS_KEY_AJUSTE_POSICION, JSON.stringify(todo))
+  } catch {
+    // modo privado
+  }
+}
 
 export const ESTADO_MEMORIA_INICIAL: EstadoMemoriaCorrelativo = {
   ultimoImpreso: CORRELATIVO_BASE_IMPRESO,
@@ -873,6 +938,8 @@ export type OpcionesLoteCorrelativo = {
   velocidadIps?: number
   /** Oscuridad térmica ~SD (0..30). Si no se pasa, se ajusta automáticamente a la velocidad. */
   oscuridad?: number
+  /** Ajuste fino de posición. Si falta, se lee el guardado para la impresora. */
+  ajuste?: AjustePosicion
 }
 
 /**
@@ -897,6 +964,31 @@ export function cajasSobrePapel(cajas: CajasCorrelativo, perfil: PerfilZpl): Caj
   }
 }
 
+/** x más chico del diseño: hasta ahí se puede correr a la izquierda (borde del cabezal). */
+export function minXCajas(cajas: CajasCorrelativo): number {
+  return Math.min(
+    cajas.cabecera.x,
+    cajas.sello.x,
+    cajas.correlativo.x,
+    cajas.barcode.x,
+    cajas.lateralAnio.x,
+    cajas.lateralTitulo.x
+  )
+}
+
+function bajarCajas(cajas: CajasCorrelativo, dy: number): CajasCorrelativo {
+  if (!dy) return cajas
+  const m = <T extends { y: number }>(c: T): T => ({ ...c, y: Math.max(0, c.y + dy) })
+  return {
+    cabecera: m(cajas.cabecera),
+    sello: m(cajas.sello),
+    correlativo: m(cajas.correlativo),
+    barcode: m(cajas.barcode),
+    lateralAnio: m(cajas.lateralAnio),
+    lateralTitulo: m(cajas.lateralTitulo),
+  }
+}
+
 /** Genera el ZPL paginado (1 o 2 columnas según perfil) para toda la tanda de correlativos. */
 export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
   const perfil = PERFILES_ZPL[opciones.perfilId ?? PERFIL_ZPL_DEFECTO]
@@ -913,10 +1005,8 @@ export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
     perfil.anchoCabezalDots,
     perfil.pasoColumnaDots * (columnas - 1) + perfil.etiquetaDots.ancho
   )
-  const abajo = Math.max(
-    -120,
-    Math.min(120, Math.round(despl.abajoDots) + (perfil.id === 'zt411' ? CORRER_ABAJO_ZT411_DOTS : 0))
-  )
+  const ajuste = opciones.ajuste ?? leerAjustePosicion(perfil.id)
+  const abajo = Math.max(-120, Math.min(120, Math.round(despl.abajoDots) + ajuste.abajoDots))
   const derecha = Math.max(0, Math.round(despl.derechaDots))
 
   const velocidad = Math.max(
@@ -932,20 +1022,18 @@ export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
   const pr = `^PR${velocidad},${velocidad},${velocidad}`
   const md = '^MD0'
 
-  // Corrimiento físico a la izquierda (ZT411). ^LH no admite negativos, así que se
-  // resta al origen de cada campo, sin dejar ningún campo en x < 0.
-  const minX = Math.min(
-    cajas.cabecera.x,
-    cajas.sello.x,
-    cajas.correlativo.x,
-    cajas.barcode.x,
-    cajas.lateralAnio.x,
-    cajas.lateralTitulo.x
+  // Corrimiento horizontal. ^LH no admite negativos, así que se suma al origen de
+  // cada campo, sin dejar ningún campo en x < 0.
+  const minX = minXCajas(cajas)
+  const dosCol = columnas > 1
+  // Por columna: corrimiento horizontal total (sin pasar el borde izquierdo) y cajas bajadas.
+  const xCol = [0, 1].map((col) => {
+    const extra = !dosCol ? 0 : col === 0 ? ajuste.derechaColIzqDots : ajuste.derechaColDerDots
+    return Math.max(-(minX + col * perfil.pasoColumnaDots), ajuste.derechaDots + extra)
+  })
+  const cajasCol = [0, 1].map((col) =>
+    bajarCajas(cajas, !dosCol ? 0 : col === 0 ? ajuste.abajoColIzqDots : ajuste.abajoColDerDots)
   )
-  const corrimientoIzq =
-    perfil.id === 'zt411' ? Math.max(0, Math.min(CORRER_IZQUIERDA_ZT411_DOTS, minX)) : 0
-
-  const corrimientoCol2 = perfil.id === 'zt411' ? CORRER_IZQUIERDA_COLUMNA_DERECHA_ZT411_DOTS : 0
 
   const cacheGfa = new Map<string, string | null>()
   const paginas: string[] = []
@@ -955,8 +1043,8 @@ export function zplLoteCorrelativo(opciones: OpcionesLoteCorrelativo): string {
       .map((cod, col) =>
         etiquetaCorrelativoZpl(
           cod,
-          col * perfil.pasoColumnaDots - corrimientoIzq - (col === 1 ? corrimientoCol2 : 0),
-          cajas,
+          col * perfil.pasoColumnaDots + (xCol[col] ?? 0),
+          cajasCol[col] ?? cajas,
           tituloLat,
           anioLat,
           estilo,
@@ -1005,7 +1093,8 @@ export function zplSeparadorCorrelativo(
     perfil.pasoColumnaDots * (columnas - 1) + perfil.etiquetaDots.ancho
   )
   const despl = perfil.desplazamiento
-  const abajo = Math.max(-120, Math.min(120, Math.round(despl.abajoDots)))
+  const ajuste = leerAjustePosicion(perfil.id)
+  const abajo = Math.max(-120, Math.min(120, Math.round(despl.abajoDots) + ajuste.abajoDots))
   const derecha = Math.max(0, Math.round(despl.derechaDots))
   const y0 = perfil.origenPapelDots?.y ?? 0
   const limpiar = (t: string) => t.replace(/[\^~]/g, '')
